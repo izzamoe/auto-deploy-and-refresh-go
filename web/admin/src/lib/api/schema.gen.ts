@@ -342,6 +342,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** 003 DIPERLUAS: unit memakai EnvironmentFile=<APP_ENV_DIR>/<unit>.env (0600, FR-014); env/args yang gagal dimuat -> 500 tanpa menulis unit (FR-064); unit tulisan tangan -> 409 unit_unmanaged dengan hint (FR-061); token scoped -> 403 approval_required (service_unit.apply). */
         post: operations["applyServiceUnit"];
         delete?: never;
         options?: never;

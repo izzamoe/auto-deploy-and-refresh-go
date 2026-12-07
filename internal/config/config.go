@@ -39,6 +39,9 @@ type ServiceConfig struct {
 	// without scopes still creates a legacy_full token (v1.18.0 behaviour, 003 HANDOFF
 	// §6b.3). false: a new token must carry scopes (400 scopes_required).
 	LegacyTokenCreate bool
+	// AppEnvDir (APP_ENV_DIR, default /etc/auto-deploy/env, Q10): one 0600 env file per
+	// generated unit; the unit points to it with EnvironmentFile= (003 FR-014).
+	AppEnvDir string
 }
 
 // Bounds of SERVICE_WATCH_INTERVAL (data-model.md "ServiceWatcher").
@@ -93,6 +96,11 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		return nil, err
 	}
 
+	appEnvDir := envOrDefault("APP_ENV_DIR", "/etc/auto-deploy/env")
+	if !filepath.IsAbs(appEnvDir) {
+		return nil, fmt.Errorf("APP_ENV_DIR must be an absolute path, got %q", appEnvDir)
+	}
+
 	watchInterval, err := ParseServiceWatchInterval(os.Getenv("SERVICE_WATCH_INTERVAL"))
 	if err != nil {
 		if !lenientWatch {
@@ -115,6 +123,7 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 
 		ServiceWatchInterval: watchInterval,
 		LegacyTokenCreate:    legacyTokenCreate,
+		AppEnvDir:            filepath.Clean(appEnvDir),
 	}, nil
 }
 

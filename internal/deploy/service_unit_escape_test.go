@@ -39,8 +39,13 @@ func TestUnit_EscapesPercentInEverySystemdValue(t *testing.T) {
 	}
 	unit := RenderServiceUnit(app)
 
-	if got := lineWithPrefix(t, unit, "Environment=PCT="); got != `Environment=PCT="100%%h"` {
-		t.Errorf("Environment line = %q, want the %% doubled", got)
+	// 003 FR-014 (HANDOFF §5): the value moved to the EnvironmentFile, where systemd expands
+	// no specifier, so "%" is written once there; the unit only names the file.
+	if got := lineWithPrefix(t, unit, "EnvironmentFile="); got != "EnvironmentFile=/etc/auto-deploy/env/x.env" {
+		t.Errorf("EnvironmentFile line = %q", got)
+	}
+	if envFile, err := RenderEnvFile(app.EnvVars); err != nil || !strings.Contains(envFile, "PCT=\"100%h\"\n") {
+		t.Errorf("env file = %q (%v), want PCT=\"100%%h\" with a single %%", envFile, err)
 	}
 	if got := lineWithPrefix(t, unit, "Description="); !strings.Contains(got, "100%%h app") || strings.Contains(strings.ReplaceAll(got, "%%", ""), "%") {
 		t.Errorf("Description line = %q, want every %% doubled", got)
@@ -69,8 +74,13 @@ func TestUnit_DollarIsEscapedWhereSystemdExpandsItOnly(t *testing.T) {
 	if got := lineWithPrefix(t, unit, "ExecStart="); !strings.Contains(got, `"--token=a$$b"`) {
 		t.Errorf("ExecStart line = %q, want $ written $$ (ExecStart expands $VAR)", got)
 	}
-	if got := lineWithPrefix(t, unit, "Environment=PASS="); got != `Environment=PASS="p$ssw0rd"` {
-		t.Errorf("Environment line = %q: $ must stay single in Environment= (it has no special meaning there)", got)
+	// 003 FR-014 (HANDOFF §5): in the EnvironmentFile a double-quoted "$" is escaped as \$
+	// (systemd.exec: a backslash before one of "\`$ keeps that character), so the app reads "$".
+	if envFile, err := RenderEnvFile(app.EnvVars); err != nil || !strings.Contains(envFile, `PASS="p\$ssw0rd"`+"\n") {
+		t.Errorf("env file = %q (%v), want PASS=\"p\\$ssw0rd\"", envFile, err)
+	}
+	if strings.Contains(unit, "ssw0rd") {
+		t.Errorf("the unit holds the env value:\n%s", unit)
 	}
 }
 

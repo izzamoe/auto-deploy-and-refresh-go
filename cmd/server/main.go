@@ -120,6 +120,7 @@ func main() {
 	// file means the new binary started), then fail whatever else a dead process left.
 	stateDir := filepath.Dir(serviceCfg.QueueDBPath)
 	deploy.ConfigureSelfDeploy(serviceCfg.SelfServiceName, stateDir)
+	deploy.ConfigureAppEnvDir(serviceCfg.AppEnvDir) // 003 FR-014: EnvironmentFile= of generated units
 	if _, err := deploy.RecoverSelfDeploy(stateDir, queueSelfDeployResolver{q}); err != nil {
 		slog.Warn("self-deploy recovery", "err", err)
 	}

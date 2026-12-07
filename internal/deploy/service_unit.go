@@ -16,7 +16,9 @@ import (
 // systemdUnitDir is the directory systemd unit files are written to. It is a
 // package-level var (like runSystemctl, renameFile in deploy.go) so tests can
 // point it at a t.TempDir() instead of the real /etc/systemd/system.
-var systemdUnitDir = "/etc/systemd/system"
+var systemdUnitDir = defaultSystemdUnitDir
+
+const defaultSystemdUnitDir = "/etc/systemd/system"
 
 // generatedUnitMarker is written as the first line of every unit file this
 // tool generates. ApplyServiceUnit refuses to overwrite any existing unit
@@ -138,15 +140,8 @@ func RenderServiceUnit(app store.App) string {
 	if app.Hardening {
 		b.WriteString("NoNewPrivileges=yes\nProtectSystem=full\nPrivateTmp=yes\n")
 	}
-	for _, env := range app.EnvVars {
-		name := cleanSystemdValue(env.Name)
-		if name == "" {
-			continue
-		}
-		// systemd Environment= quotes the value; cleanSystemdValue strips any
-		// newline/control chars so the value cannot inject further directives.
-		fmt.Fprintf(&b, "Environment=%s=%q\n", systemdSpecifierEscaper.Replace(name), systemdSpecifierEscaper.Replace(cleanSystemdValue(env.Value)))
-	}
+	// 003 FR-014: env values live in a 0600 file next to the unit, never in the unit.
+	b.WriteString(envFileLine(app))
 	b.WriteString("\n")
 	b.WriteString("[Install]\nWantedBy=multi-user.target\n")
 	return b.String()
@@ -162,6 +157,9 @@ func PreviewServiceUnit(app store.App) (string, error) {
 	}
 	if err := ValidateRunAsUser(app.RunAsUser); err != nil {
 		return "", fmt.Errorf("service_unit: runAsUser %w", err)
+	}
+	if _, err := RenderEnvFile(app.EnvVars); err != nil {
+		return "", fmt.Errorf("service_unit: %w", err)
 	}
 	return RenderServiceUnit(app), nil
 }
@@ -212,6 +210,10 @@ func ApplyServiceUnit(app store.App) error {
 		return fmt.Errorf("service_unit: read existing unit file: %w", readErr)
 	}
 
+	// The env file first (atomic, 0600): the unit never points to a file that is not there.
+	if err := syncEnvFile(app); err != nil {
+		return fmt.Errorf("service_unit: %w", err)
+	}
 	content := RenderServiceUnit(app)
 	if err := os.WriteFile(targetPath, []byte(content), 0644); err != nil {
 		return fmt.Errorf("service_unit: write unit file: %w", err)

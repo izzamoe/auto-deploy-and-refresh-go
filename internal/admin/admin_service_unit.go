@@ -2,11 +2,13 @@ package admin
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/events"
+	"github.com/izzamoe/auto-deploy/internal/httpx"
 	"github.com/izzamoe/auto-deploy/internal/store"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -29,22 +31,36 @@ func NewServiceUnitAdminHandler(store *store.AppStore, env *store.AppEnvStore, a
 	return &ServiceUnitAdminHandler{store: store, env: env, args: args}
 }
 
-// loadRuntimeInto populates appRecord.EnvVars and appRecord.Args from their
-// stores so the rendered unit includes the app's Environment= lines and its
-// ExecStart flags. A load failure is non-fatal: the unit is still rendered
-// without them rather than failing the request.
-func (h *ServiceUnitAdminHandler) loadRuntimeInto(appRecord *store.App) {
+// loadRuntimeInto populates appRecord.EnvVars and appRecord.Args from their stores so
+// the rendered unit includes the app's env file and its ExecStart flags. A load failure
+// is an error (003 FR-064, NC-33): a unit rendered without them would silently start
+// the app without its configuration, so preview and apply fail closed instead.
+func (h *ServiceUnitAdminHandler) loadRuntimeInto(appRecord *store.App) error {
 	if h.env != nil {
-		if vars, err := h.env.Get(appRecord.ID); err == nil {
-			appRecord.EnvVars = vars
+		vars, err := h.env.Get(appRecord.ID)
+		if err != nil {
+			return fmt.Errorf("load env: %w", err)
 		}
+		appRecord.EnvVars = vars
 	}
 	if h.args != nil {
-		if args, err := h.args.Get(appRecord.ID); err == nil {
-			appRecord.Args = args
+		args, err := h.args.Get(appRecord.ID)
+		if err != nil {
+			return fmt.Errorf("load args: %w", err)
 		}
+		appRecord.Args = args
 	}
+	return nil
 }
+
+// writeRuntimeLoadError answers a failed loadRuntimeInto (fail closed, FR-064).
+func writeRuntimeLoadError(c *app.RequestContext, err error) {
+	logHandlerError(c, "load app env/args failed; unit not generated", err)
+	writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "The app's environment or arguments could not be loaded; the unit was not generated")
+}
+
+// unitUnmanagedHint is the static hint of 409 unit_unmanaged (FR-061).
+const unitUnmanagedHint = "The unit file was written by hand, not by auto-deploy. Copy any setting you need, move the file away (for example to /etc/auto-deploy/env-manual/), then apply again so auto-deploy manages it."
 
 // getServiceUnitAppOr404 loads an app by id, writing a 404 JSON response and
 // returning false when it does not exist.
@@ -65,7 +81,10 @@ func (h *ServiceUnitAdminHandler) PreviewServiceUnitHertz(ctx context.Context, c
 	if !ok {
 		return
 	}
-	h.loadRuntimeInto(appRecord)
+	if err := h.loadRuntimeInto(appRecord); err != nil {
+		writeRuntimeLoadError(c, err)
+		return
+	}
 
 	unit, err := deploy.PreviewServiceUnit(*appRecord)
 	if err != nil {
@@ -85,11 +104,16 @@ func (h *ServiceUnitAdminHandler) ApplyServiceUnitHertz(ctx context.Context, c *
 	if !ok {
 		return
 	}
-	h.loadRuntimeInto(appRecord)
+	if err := h.loadRuntimeInto(appRecord); err != nil {
+		writeRuntimeLoadError(c, err)
+		return
+	}
 
 	if err := deploy.ApplyServiceUnit(*appRecord); err != nil {
 		if deploy.IsRefuseOverwriteError(err) {
-			writeAdminAPIErrorHertz(c, consts.StatusConflict, "A unit file that this tool did not generate already exists; refusing to overwrite it")
+			httpx.WriteErrorWith(c, consts.StatusConflict, httpx.CodeUnitUnmanaged,
+				"A unit file that this tool did not generate already exists; refusing to overwrite it",
+				httpx.ErrorExtras{Hint: unitUnmanagedHint})
 			return
 		}
 		logHandlerError(c, "apply service unit failed", err)

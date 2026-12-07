@@ -92,16 +92,21 @@ func TestRegression_B8_PercentNotEscaped(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("rendered unit:\n%s", unit)
-	found := false
+	// 003 FR-014 (HANDOFF §5): env values are no longer in the unit (where systemd expands
+	// %h); they are in the EnvironmentFile, where no specifier is expanded.
 	for _, line := range strings.Split(unit, "\n") {
-		if strings.HasPrefix(line, "Environment=PCT=") {
-			found = true
-			if strings.Contains(line, "%h") && !strings.Contains(line, "%%h") {
-				t.Errorf("B8: '%%' not escaped in Environment line: %q (systemd expands %%h)", line)
-			}
+		if strings.HasPrefix(line, "Environment=") {
+			t.Errorf("B8: an Environment= line is still rendered in the unit: %q", line)
+		}
+		if strings.HasPrefix(line, "EnvironmentFile=") && strings.Contains(strings.ReplaceAll(line, "%%", ""), "%") {
+			t.Errorf("B8: unescaped '%%' in %q", line)
 		}
 	}
-	if !found {
-		t.Errorf("B8: no Environment=PCT= line rendered in unit:\n%s", unit)
+	if !strings.Contains(unit, "EnvironmentFile=") {
+		t.Errorf("B8: no EnvironmentFile= line in unit:\n%s", unit)
+	}
+	envFile, err := deploy.RenderEnvFile(app.EnvVars)
+	if err != nil || !strings.Contains(envFile, "PCT=\"100%h\"") {
+		t.Errorf("B8: env file = %q (%v), want the literal value 100%%h", envFile, err)
 	}
 }

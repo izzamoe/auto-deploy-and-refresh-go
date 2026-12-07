@@ -40,6 +40,12 @@ func RemoveServiceUnit(serviceName string) (removed bool, err error) {
 	if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, fmt.Errorf("service_unit: remove unit file: %w", err)
 	}
+	// 003 FR-014: the unit's env file goes with it.
+	if envPath, err := EnvFilePath(serviceName); err == nil {
+		if err := removeEnvFilePath(envPath); err != nil {
+			return true, fmt.Errorf("service_unit: %w", err)
+		}
+	}
 	if out, err := runSystemctl("daemon-reload"); err != nil {
 		return true, fmt.Errorf("service_unit: daemon-reload: %w: %s", err, string(out))
 	}
