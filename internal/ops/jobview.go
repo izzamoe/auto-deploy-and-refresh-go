@@ -1,6 +1,9 @@
 package ops
 
-import "github.com/izzamoe/auto-deploy/internal/store"
+import (
+	"github.com/izzamoe/auto-deploy/internal/deploy"
+	"github.com/izzamoe/auto-deploy/internal/store"
+)
 
 // knownPhases is the contract enum Phase; a stored phase outside it is not reported.
 var knownPhases = map[string]bool{
@@ -25,4 +28,18 @@ func JobFailureCode(d *store.JobDetail) string {
 		return "unknown_legacy"
 	}
 	return d.FailureCode
+}
+
+// JobGuidance is the static hint and retryable flag of a failure code (T063 table); nil
+// for no code or an unknown one.
+func JobGuidance(code string) (hint *string, retryable *bool) {
+	if code == "" {
+		return nil, nil
+	}
+	info, ok := deploy.FailureCodeInfo(code)
+	if !ok {
+		return nil, nil
+	}
+	h := info.Hint
+	return &h, info.Retryable
 }

@@ -85,6 +85,7 @@ func (h *JobsHandler) detailJSON(d *store.JobDetail, appName string) jobDetailJS
 	}
 	if code := ops.JobFailureCode(d); code != "" {
 		out.FailureCode = &code
+		out.Hint, out.Retryable = ops.JobGuidance(code)
 	}
 	if d.ErrorMsg != "" {
 		out.ErrorMsg = redactorFor(h.secrets, d.AppID).Redact(d.ErrorMsg)

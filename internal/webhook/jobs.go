@@ -105,6 +105,7 @@ func toDeployJobStatus(a *store.App, d *store.JobDetail) deployJobStatus {
 	}
 	if code := ops.JobFailureCode(d); code != "" {
 		out.FailureCode = &code
+		out.Hint, out.Retryable = ops.JobGuidance(code)
 	}
 	return out
 }
