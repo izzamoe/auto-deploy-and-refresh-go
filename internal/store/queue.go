@@ -233,10 +233,14 @@ func (q *DeployQueue) Migrate() error {
 	// (from before this guard existed), so demote the extras first: keep the
 	// earliest-enqueued job per (app_id, tag) and mark the rest failed. This
 	// runs at startup before RecoverStale, when no deploy is actually executing.
+	superseded := "" // 003 FR-029: failure_code when the column exists (later starts)
+	if c := q.cols(); c.v1 && c.v2 {
+		superseded = ", failure_code = 'superseded'"
+	}
 	if _, err := q.db.Exec(
 		`UPDATE deploy_jobs SET status = 'failed',
 		        error_msg = 'superseded: duplicate active job removed during migration',
-		        updated_at = CURRENT_TIMESTAMP
+		        updated_at = CURRENT_TIMESTAMP` + superseded + `
 		 WHERE id IN (
 		     SELECT id FROM (
 		         SELECT id, ROW_NUMBER() OVER (
@@ -688,6 +692,9 @@ var ErrSelfDeployInFlight = errors.New("self-deploy in flight: the restarted pro
 // self-deploy has been settled.
 func (q *DeployQueue) RecoverStale() error {
 	finishedAt := q.cols().finishedAt() // before any transaction takes the only connection
+	if c := q.cols(); c.v1 && c.v2 {
+		finishedAt += ", failure_code = 'process_crashed'" // 003 FR-029
+	}
 	if !q.observing() {
 		_, err := q.db.Exec(
 			`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP` + finishedAt + ` WHERE status IN ('in_progress', 'cancel_requested')`,

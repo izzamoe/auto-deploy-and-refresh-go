@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/cancel"
+	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/redact"
 	"github.com/izzamoe/auto-deploy/internal/store"
@@ -62,6 +64,9 @@ type Coordinator struct {
 
 	mu         sync.Mutex
 	activeApps map[string]bool
+	// ctx is the context of Start: once it ends the server is stopping, and a job that
+	// fails because of it is interrupted, not failed by itself (003 NC-18).
+	ctx context.Context
 }
 
 func NewCoordinator(apps *store.AppStore, q *store.DeployQueue, runner CoordinatorRunner, tracker *progress.ProgressTracker) *Coordinator {
@@ -139,6 +144,9 @@ func (c *Coordinator) SetLogCapturer(fn func(serviceName string, since time.Time
 }
 
 func (c *Coordinator) Start(ctx context.Context) {
+	c.mu.Lock()
+	c.ctx = ctx
+	c.mu.Unlock()
 	// FR-048: a new job wakes the scheduler; the fallback ticker only covers lost wakes
 	// and out-of-process changes (an app enabled, a restored database).
 	c.q.SetEnqueueHook(c.Wake)
@@ -181,6 +189,37 @@ func (c *Coordinator) Start(ctx context.Context) {
 			}
 		})
 	}
+}
+
+// stopping reports whether the server is shutting down.
+func (c *Coordinator) stopping() bool {
+	c.mu.Lock()
+	ctx := c.ctx
+	c.mu.Unlock()
+	return ctx != nil && ctx.Err() != nil
+}
+
+// outcome classifies a finished run (003 FR-029, contracts/failure-codes.md rules 1-3):
+// the failure code from the error type (a failure caused by the shutdown is interrupted)
+// and the phase the job ended in, taken before the tracker showed "failed".
+func (c *Coordinator) outcome(appID, jobID string, err error) (code, phase string) {
+	code = deploy.FailureCodeOf(err)
+	if err != nil && c.stopping() && (errors.Is(err, context.Canceled) || code == deploy.FailInternalError) {
+		code = deploy.FailInterrupted
+	}
+	rollback := false
+	if c.tracker != nil {
+		phase, rollback = c.tracker.PhaseAtEnd(appID, jobID)
+	}
+	switch {
+	case err == nil:
+		phase = progress.ProgressStageSucceeded
+	case strings.HasPrefix(code, "rollback_"):
+		phase = progress.ProgressStageRollback
+	case phase == "" && rollback:
+		phase = progress.ProgressStageRollback
+	}
+	return code, phase
 }
 
 func (c *Coordinator) Wait() {
@@ -298,9 +337,11 @@ func (c *Coordinator) runDeploy(app store.App, jobID, tag string) {
 	}
 
 	rolledBack := errors.Is(err, store.ErrRolledBack)
-	// 003 (NC-15): status, rolled back and the artifact digest are written by ONE UPDATE,
-	// so whoever is told that the job ended reads the complete row.
-	c.setTerminalExtra(jobID, store.TerminalUpdate{RolledBack: rolledBack, ArtifactSHA256: summary.SHA256, ArtifactVerified: summary.Verified})
+	failureCode, phaseAtEnd := c.outcome(app.ID, jobID, err)
+	// 003 (NC-15): status, failure code, end phase, rolled back and the artifact digest are
+	// written by ONE UPDATE, so whoever is told that the job ended reads the complete row.
+	c.setTerminalExtra(jobID, store.TerminalUpdate{RolledBack: rolledBack, ArtifactSHA256: summary.SHA256, ArtifactVerified: summary.Verified,
+		FailureCode: failureCode, PhaseAtEnd: phaseAtEnd})
 	if markErr := c.markDoneWithRetry(jobID, success, errMsg, summaryPtr); markErr != nil {
 		slog.Error("coordinator: mark done failed", "id", jobID, "err", markErr)
 	}

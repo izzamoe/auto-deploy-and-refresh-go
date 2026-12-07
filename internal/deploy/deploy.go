@@ -413,6 +413,11 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	}
 	stopDownloadCancelWatcher()
 	if err != nil {
+		if parent.Err() != nil && errors.Is(err, parent.Err()) {
+			// 003 NC-18: the server is stopping; this is not a cancel of the job.
+			tracker.Fail(app.ID)
+			return store.DownloadSummary{}, WithFailureCode(FailInterrupted, fmt.Errorf("deploy interrupted: the server stopped during the download: %w", err))
+		}
 		if errors.Is(err, context.Canceled) && control != nil {
 			if cancelErr := finishCanceledCleanup(control, jobID, tmpPath); cancelErr != nil {
 				tracker.Fail(app.ID)
@@ -766,8 +771,11 @@ func checkpointRollbackInstalled(control *cancel.CancelService, jobID string, ph
 		if _, checkpointErr := control.Checkpoint(jobID, cancel.DeployPhaseRollbackFailed); checkpointErr != nil {
 			return checkpointErr
 		}
-		return fmt.Errorf("cancel rollback restart failed: %w: %s", err, string(out))
+		return WithFailureCode(FailRollbackFailed, fmt.Errorf("cancel rollback restart failed: %w: %s", err, string(out)))
 	}
+	// 003 NC-19: the installed binary was replaced by the previous one: a rollback, written
+	// before the checkpoint ends the job (waiters read the complete row).
+	control.MarkRolledBack(jobID)
 	if _, err := control.Checkpoint(jobID, cancel.DeployPhaseRollbackComplete); err != nil {
 		return err
 	}

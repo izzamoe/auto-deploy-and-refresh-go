@@ -25,6 +25,11 @@ type ProgressSnapshot struct {
 type progressEntry struct {
 	snapshot   ProgressSnapshot
 	finishedAt time.Time
+	// workPhase is the last phase before rollback/failed/succeeded and rollbackEntered
+	// whether a rollback ran: Fail overwrites the visible phase, so the phase a job failed
+	// in is kept here (003 NC-27, phase_at_end).
+	workPhase       string
+	rollbackEntered bool
 }
 
 // ProgressSink receives a copy of the latest progress state after tracker updates.
@@ -67,6 +72,7 @@ func (pt *ProgressTracker) Start(appID, jobID, tag string) {
 	pt.mu.Lock()
 
 	pt.entries[appID] = &progressEntry{
+		workPhase: ProgressStageDownloading,
 		snapshot: ProgressSnapshot{
 			AppID:      appID,
 			JobID:      jobID,
@@ -124,7 +130,30 @@ func (pt *ProgressTracker) SetPhase(appID, phase string) {
 	pt.mutate(appID, func(e *progressEntry) {
 		e.snapshot.Phase = phase
 		e.snapshot.UpdatedAt = pt.now()
+		switch phase {
+		case ProgressStageRollback:
+			e.rollbackEntered = true
+		case ProgressStageSucceeded, ProgressStageFailed:
+		default:
+			e.workPhase = phase
+		}
 	})
+}
+
+// PhaseAtEnd returns the phase job jobID of appID ended in: "succeeded" for a success,
+// otherwise the last phase before a rollback or the failure (Fail shows "failed"), and
+// whether a rollback ran. "" when the tracker does not hold that job.
+func (pt *ProgressTracker) PhaseAtEnd(appID, jobID string) (phase string, rollbackEntered bool) {
+	pt.mu.RLock()
+	defer pt.mu.RUnlock()
+	e, ok := pt.entries[appID]
+	if !ok || e.snapshot.JobID != jobID {
+		return "", false
+	}
+	if e.snapshot.Phase == ProgressStageSucceeded {
+		return ProgressStageSucceeded, false
+	}
+	return e.workPhase, e.rollbackEntered
 }
 
 // Warn attaches a structured warning code to the running deployment of appID (it stays on

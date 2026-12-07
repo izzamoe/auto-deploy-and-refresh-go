@@ -172,7 +172,16 @@ func migrateV1Additive(tx *sql.Tx) error {
 // migrations ALTER those tables. It is idempotent: already recorded versions are
 // skipped, so a restart re-runs nothing.
 func Migrate(db *sql.DB) error {
-	return migrateWith(db, migrations)
+	if err := migrateWith(db, migrations); err != nil {
+		return err
+	}
+	// 003 FR-029: a duplicate active job the first start after the upgrade demoted (before
+	// the failure_code column existed) gets its code. Idempotent.
+	if _, err := db.Exec(`UPDATE deploy_jobs SET failure_code = 'superseded'
+		 WHERE failure_code = '' AND status = 'failed' AND error_msg = 'superseded: duplicate active job removed during migration'`); err != nil {
+		return fmt.Errorf("migrate: superseded failure codes: %w", err)
+	}
+	return nil
 }
 
 // validateMigrations requires versions 1..N in strictly consecutive order, a

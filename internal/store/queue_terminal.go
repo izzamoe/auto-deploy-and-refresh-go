@@ -144,6 +144,34 @@ func (q *DeployQueue) NotifyJobCanceled(id string) {
 	q.notify(t)
 }
 
+// SetJobOutcome writes the failure code, the end phase ("" keeps it) and, when rolledBack,
+// the rolled-back flag of a job another component (the cancel service) ends; call it
+// before telling the observers. A database without the 003 columns ignores it. Call it
+// outside a transaction.
+func (q *DeployQueue) SetJobOutcome(id, failureCode, phaseAtEnd string, rolledBack bool) error {
+	if c := q.cols(); !c.v1 || !c.v2 {
+		return nil
+	}
+	_, err := q.db.Exec(
+		`UPDATE deploy_jobs SET failure_code = ?, phase_at_end = CASE WHEN ? <> '' THEN ? ELSE phase_at_end END,
+		        rolled_back = CASE WHEN ? = 1 THEN 1 ELSE rolled_back END WHERE id = ?`,
+		failureCode, phaseAtEnd, phaseAtEnd, boolInt(rolledBack), id)
+	if err != nil {
+		return fmt.Errorf("deploy_queue: set job outcome: %w", err)
+	}
+	return nil
+}
+
+// CanceledPendingSQL is the SET addition of a pending job the cancel service ends
+// (failure code canceled, phase queued) when the 003 columns exist, else "". Call it
+// outside a transaction.
+func (q *DeployQueue) CanceledPendingSQL() string {
+	if c := q.cols(); c.v1 && c.v2 {
+		return ", failure_code = 'canceled', phase_at_end = 'queued'"
+	}
+	return ""
+}
+
 // JobDetail is a job row with the 003 columns (FR-024, FR-027).
 type JobDetail struct {
 	JobRecord

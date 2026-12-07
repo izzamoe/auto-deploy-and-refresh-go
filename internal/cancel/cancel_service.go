@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/izzamoe/auto-deploy/internal/store"
@@ -167,7 +168,7 @@ func (s *CancelService) RequestJobCancel(jobID string) (CancelJobResult, error) 
 	if s == nil || s.q == nil || s.q.DB() == nil {
 		return CancelJobResult{}, errors.New("cancel service is not initialized")
 	}
-	finishedAt := s.q.FinishedAtSQL() // before the transaction takes the only connection
+	finishedAt := s.q.FinishedAtSQL() + s.q.CanceledPendingSQL() // before the transaction takes the only connection
 
 	tx, err := s.q.DB().Begin()
 	if err != nil {
@@ -228,7 +229,7 @@ func (s *CancelService) RequestAppCancel(appID string) (CancelAppResult, error) 
 	if s == nil || s.q == nil || s.q.DB() == nil {
 		return CancelAppResult{}, errors.New("cancel service is not initialized")
 	}
-	finishedAt := s.q.FinishedAtSQL() // before the transaction takes the only connection
+	finishedAt := s.q.FinishedAtSQL() + s.q.CanceledPendingSQL() // before the transaction takes the only connection
 
 	tx, err := s.q.DB().Begin()
 	if err != nil {
@@ -335,7 +336,7 @@ func (s *CancelService) Checkpoint(jobID string, phase DeployPhase) (CancelCheck
 
 	decision := cancelDecisionForStatus(jobID, status, phase)
 	if decision.TerminalStatus != "" && status == JobStatusCancelRequested {
-		changed, err := s.markTerminal(jobID, decision.TerminalStatus, decision.Message)
+		changed, err := s.markTerminalPhase(jobID, decision.TerminalStatus, decision.Message, phase)
 		if err != nil {
 			return CancelCheckpointDecision{}, err
 		}
@@ -391,6 +392,12 @@ func (s *CancelService) publishJobStatus(appID, jobID, previousStatus, status, m
 // markTerminal ends a cancel_requested job; changed reports whether the row was still
 // cancel_requested (and is now terminal).
 func (s *CancelService) markTerminal(jobID, status, message string) (changed bool, err error) {
+	return s.markTerminalPhase(jobID, status, message, "")
+}
+
+// markTerminalPhase is markTerminal at the cancel checkpoint phase (it decides the
+// failure code, 003 FR-029).
+func (s *CancelService) markTerminalPhase(jobID, status, message string, phase DeployPhase) (changed bool, err error) {
 	res, err := s.q.DB().Exec(
 		`UPDATE deploy_jobs SET status = ?, error_msg = ?, updated_at = CURRENT_TIMESTAMP`+s.q.FinishedAtSQL()+` WHERE id = ? AND status = 'cancel_requested'`,
 		status, message, jobID,
@@ -402,9 +409,43 @@ func (s *CancelService) markTerminal(jobID, status, message string) (changed boo
 	}
 	n, err := res.RowsAffected()
 	if n > 0 {
+		// 003 FR-029: the job's failure code (and end phase) before anyone is told.
+		code, end := cancelOutcome(phase)
+		if oerr := s.q.SetJobOutcome(jobID, code, end, false); oerr != nil {
+			slog.Error("cancel: write job outcome failed", "job_id", jobID, "err", oerr)
+		}
 		s.q.NotifyJobCanceled(jobID) // 003 NC-17: waiters learn that the job ended
 	}
 	return n > 0, err
+}
+
+// cancelOutcome is the failure code (contracts/failure-codes.md) and end phase of a job a
+// cancel checkpoint ends: a clean stop is canceled; a failed temp cleanup is
+// install_failed; a rollback that failed or had no backup is rollback_failed /
+// rollback_unavailable.
+func cancelOutcome(phase DeployPhase) (code, phaseAtEnd string) {
+	switch phase {
+	case DeployPhaseCleanupFailed:
+		return "install_failed", ""
+	case DeployPhaseRollbackFailed:
+		return "rollback_failed", "rollback"
+	case DeployPhaseSystemInconsistent:
+		return "rollback_unavailable", "rollback"
+	case DeployPhasePending:
+		return "canceled", "queued"
+	}
+	return "canceled", ""
+}
+
+// MarkRolledBack records that a cancel put the previous binary back after the new one was
+// installed (003 NC-19): call it before the checkpoint that ends the job.
+func (s *CancelService) MarkRolledBack(jobID string) {
+	if s == nil || s.q == nil {
+		return
+	}
+	if err := s.q.MarkRolledBack(jobID); err != nil {
+		slog.Error("cancel: mark rolled back failed", "job_id", jobID, "err", err)
+	}
 }
 
 func cancelDecisionForStatus(jobID, status string, phase DeployPhase) CancelCheckpointDecision {
