@@ -53,6 +53,7 @@ PATCH /admin/api
 PATCH /admin/api/*path
 PATCH /admin/api/v1
 PATCH /admin/api/v1/*path
+PATCH /admin/api/v1/apps/:id/env
 POST /admin/api
 POST /admin/api/*path
 POST /admin/api/account/password
@@ -75,6 +76,7 @@ POST /admin/api/v1/account/username
 POST /admin/api/v1/apps
 POST /admin/api/v1/apps/:app_id/cancel
 POST /admin/api/v1/apps/:id/deploy
+POST /admin/api/v1/apps/:id/env/:name/reveal
 POST /admin/api/v1/apps/:id/service-unit/apply
 POST /admin/api/v1/apps/:id/service/:action
 POST /admin/api/v1/apps/:id/toggle

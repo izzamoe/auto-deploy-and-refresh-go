@@ -17,6 +17,14 @@ const (
 // pre-v1 prefix, so there is nothing to keep working.
 var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions"}
 
+// noLegacyAliasRoutes lists single routes ("METHOD /rest") added by 003 on a path that
+// does have a pre-v1 alias for its older methods (PATCH next to GET/PUT env): only the
+// new method stays without an alias.
+var noLegacyAliasRoutes = map[string]bool{
+	"PATCH /apps/:id/env":             true,
+	"POST /apps/:id/env/:name/reveal": true,
+}
+
 // RegisterLegacyAPIAliases keeps the pre-v1 paths (/admin/api/*) working for ONE
 // release (Q-7): every /admin/api/v1/* route registered on h so far is also mounted
 // under /admin/api/* with the same handler, behind the same auth middleware, plus
@@ -30,7 +38,7 @@ func RegisterLegacyAPIAliases(h *server.Hertz, authMW app.HandlerFunc) {
 			continue
 		}
 		rest := strings.TrimPrefix(ri.Path, apiV1Prefix)
-		if isNewInV1(rest) {
+		if isNewInV1(rest) || noLegacyAliasRoutes[ri.Method+" "+rest] {
 			continue
 		}
 		h.Handle(ri.Method, apiLegacyPrefix+rest, authMW, deprecatedAlias, ri.HandlerFunc)

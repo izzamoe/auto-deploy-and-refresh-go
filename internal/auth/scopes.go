@@ -119,6 +119,7 @@ var ScopeRegistry = map[string]RouteScope{
 	// Configuration (config:write). Service start/restart is config:write
 	// (mcp-tools.md autodeploy_service); stop is a dangerous action (service.stop).
 	k("PUT", v1+"/apps/:id/env"):              {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id", BodyDependent: true},
+	k("PATCH", v1+"/apps/:id/env"):            {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id", BodyDependent: true},
 	k("PUT", v1+"/apps/:id/args"):             {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id"},
 	k("POST", v1+"/apps/:id/toggle"):          {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id"},
 	k("POST", v1+"/apps/:id/service/:action"): {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id", DangerousParam: "action=stop", ProposalAction: "service.stop"},
@@ -170,6 +171,7 @@ var SessionOnlyRoutes = map[string]bool{
 	k("POST", v1+"/account/password"):            true,
 	k("POST", v1+"/account/username"):            true,
 	k("POST", v1+"/account/sessions/revoke-all"): true,
+	k("POST", v1+"/apps/:id/env/:name/reveal"):   true, // FR-011, Q14
 }
 
 // WebhookSecretRoutes authenticate with the per-app webhook secret in the handler.

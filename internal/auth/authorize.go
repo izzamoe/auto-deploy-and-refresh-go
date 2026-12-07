@@ -131,6 +131,14 @@ func dangerousRequest(c *app.RequestContext, rs RouteScope) bool {
 	return c.Param(name) == value
 }
 
+// sessionOnlyRoute reports whether the matched route is in SessionOnlyRoutes: no API token
+// of any kind (legacy_full included) may use it (FR-009; the template-based form of
+// tokenForbidden, so a new session-only route needs no path prefix rule).
+func sessionOnlyRoute(c *app.RequestContext) bool {
+	class, ok := ClassifyRoute(string(c.Method()), c.FullPath())
+	return ok && class == ClassSessionOnly
+}
+
 // denyScope writes 403 insufficient_scope naming the scopes the route needs.
 func denyScope(c *app.RequestContext, required []string) {
 	httpx.WriteErrorWith(c, 403, httpx.CodeInsufficientScope, "The API token does not have the scope this endpoint needs",

@@ -430,6 +430,7 @@ paths:
     get:
       tags: [apps]
       operationId: getAppEnv
+      summary: "003 DIPERLUAS: setiap item membawa secret/set/fingerprint. value var secret = null HANYA untuk token kind=scoped (FR-011); sesi dan token legacy_full tetap menerima value seperti v1.18.0 (NFR-011, FR-007, Q22)"
       responses:
         "200":
           description: Environment variables app
@@ -441,7 +442,7 @@ paths:
                 properties:
                   envVars:
                     type: array
-                    items: { $ref: "#/components/schemas/EnvVar" }
+                    items: { $ref: "#/components/schemas/EnvVarView" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
     put:
@@ -474,8 +475,66 @@ paths:
                   status: { type: string, enum: [updated] }
                   envVars:
                     type: array
-                    items: { $ref: "#/components/schemas/EnvVar" }
+                    description: "Sesi/legacy_full: EnvVar (v1). Token scoped: EnvVarView tanpa nilai secret (003 NC-38)."
+                    items:
+                      anyOf:
+                        - $ref: "#/components/schemas/EnvVar"
+                        - $ref: "#/components/schemas/EnvVarView"
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [apps]
+      operationId: patchAppEnv
+      summary: "BARU 003: set/unset parsial (FR-012); body ketat. Token scoped yang menyentuh var secret (atau menurunkan penanda secret) -> 403 approval_required (FR-013). ?dryRun=true -> diff tanpa menyimpan."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+        - name: dryRun
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EnvPatchRequest" }
+      responses:
+        "200":
+          description: OK (atau diff bila dryRun)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigChangeResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/apps/{appId}/env/{name}/reveal:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+    post:
+      tags: [apps]
+      operationId: revealAppEnvSecret
+      summary: "BARU 003: sesi saja (token apa pun -> 403): nilai satu var secret; diaudit app.secret_revealed tanpa nilai (FR-011, Q14). Var tidak ada atau bukan secret -> 404."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, value]
+                properties:
+                  name: { type: string }
+                  value: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -1089,6 +1148,50 @@ components:
           type: array
           description: "BARU 003; pada 403 insufficient_scope"
           items: { $ref: "#/components/schemas/Scope" }
+    EnvVarView:
+      type: object
+      required: [name, secret, set]
+      properties:
+        name: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        value: { type: [string, "null"], description: "null untuk var secret bila pemanggil token scoped" }
+        secret: { type: boolean }
+        set: { type: boolean }
+        fingerprint: { type: string, description: "sha256:<12 heksa pertama>; hanya untuk var secret" }
+    EnvPatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        set:
+          type: object
+          additionalProperties: { type: string }
+          propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        unset:
+          type: array
+          items: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        secret:
+          type: object
+          description: "Ubah penanda secret per nama; token scoped yang menurunkan secret -> false = aksi berbahaya"
+          additionalProperties: { type: boolean }
+    ConfigChangeResult:
+      type: object
+      required: [diff, requiresUnitApply, requiresRestart]
+      properties:
+        diff:
+          type: array
+          items:
+            type: object
+            required: [name, change, secret]
+            properties:
+              name: { type: string }
+              change: { type: string, enum: [add, update, remove] }
+              secret: { type: boolean }
+        argsChanged: { type: boolean }
+        requiresUnitApply: { type: boolean }
+        requiresRestart: { type: boolean }
+        requiresProposal:
+          type: array
+          items: { type: string }
+        proposeWith: { $ref: "#/components/schemas/ProposeWith" }
     ProposeWith:
       type: object
       description: "BARU 003: permintaan usulan yang harus dibuat sebagai ganti aksi berbahaya (403 approval_required)"

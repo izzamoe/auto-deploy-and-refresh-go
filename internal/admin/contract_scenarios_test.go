@@ -117,6 +117,14 @@ func TestContract(t *testing.T) {
 		e.do(contractCall{op: "saveAppEnv", method: "PUT", path: "/admin/api/v1/apps/" + appID + "/env",
 			body: map[string]any{"envVars": []map[string]string{{"name": "1BAD", "value": "x"}}}, status: 400, invalid: true})
 		e.do(contractCall{op: "saveAppEnv", method: "PUT", path: "/admin/api/v1/apps/nope/env", body: map[string]any{"envVars": []any{}}, status: 404})
+		// 003 T034: partial env change and the session-only reveal (FR-011, FR-012).
+		e.do(contractCall{op: "patchAppEnv", method: "PATCH", path: "/admin/api/v1/apps/" + appID + "/env",
+			body: map[string]any{"set": map[string]string{"MODE": "staging", "API_TOKEN": "contract-secret-value"}}, status: 200})
+		e.do(contractCall{op: "patchAppEnv", method: "PATCH", path: "/admin/api/v1/apps/" + appID + "/env",
+			body: map[string]any{"set": map[string]string{"1BAD": "x"}}, status: 400, invalid: true})
+		e.do(contractCall{op: "patchAppEnv", method: "PATCH", path: "/admin/api/v1/apps/nope/env", body: map[string]any{"unset": []string{"MODE"}}, status: 404})
+		e.do(contractCall{op: "revealAppEnvSecret", method: "POST", path: "/admin/api/v1/apps/" + appID + "/env/API_TOKEN/reveal", status: 200})
+		e.do(contractCall{op: "revealAppEnvSecret", method: "POST", path: "/admin/api/v1/apps/" + appID + "/env/MODE/reveal", status: 404})
 
 		e.do(contractCall{op: "getAppArgs", method: "GET", path: "/admin/api/v1/apps/" + appID + "/args", status: 200})
 		e.do(contractCall{op: "saveAppArgs", method: "PUT", path: "/admin/api/v1/apps/" + appID + "/args", body: map[string]any{"args": []string{"--verbose"}}, status: 200})

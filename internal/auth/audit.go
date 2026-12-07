@@ -24,9 +24,11 @@ const (
 	EventAppUpdated       = "app.updated"
 	EventAppDeleted       = "app.deleted"
 	EventAppSecretRotated = "app.secret_rotated"
-	EventDeployManual     = "deploy.manual"
-	EventDeployCancel     = "deploy.cancel"
-	EventDeployRollback   = "deploy.rollback"
+	// EventAppSecretRevealed: a session showed one secret env value (003 FR-011, Q14).
+	EventAppSecretRevealed = "app.secret_revealed"
+	EventDeployManual      = "deploy.manual"
+	EventDeployCancel      = "deploy.cancel"
+	EventDeployRollback    = "deploy.rollback"
 )
 
 var (

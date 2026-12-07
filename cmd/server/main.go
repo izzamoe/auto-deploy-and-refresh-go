@@ -268,6 +268,13 @@ func main() {
 		os.Exit(1)
 	}
 	appEnvHandler := admin.NewAppEnvHandler(appStore, appEnvStore)
+	envFlags, err := store.NewEnvFlagsStore(db)
+	if err != nil {
+		slog.Error("env flags store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	appEnvHandler.SetEnvFlags(envFlags)
 	appArgsStore, err := store.NewAppArgsStore(db)
 	if err != nil {
 		slog.Error("app args store init failed", "err", err)

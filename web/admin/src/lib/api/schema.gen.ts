@@ -245,10 +245,32 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** 003 DIPERLUAS: setiap item membawa secret/set/fingerprint. value var secret = null HANYA untuk token kind=scoped (FR-011); sesi dan token legacy_full tetap menerima value seperti v1.18.0 (NFR-011, FR-007, Q22) */
         get: operations["getAppEnv"];
         /** Ganti penuh env. Klien wajib hanya mengirim bila data sudah termuat (FR-074). */
         put: operations["saveAppEnv"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** BARU 003: set/unset parsial (FR-012); body ketat. Token scoped yang menyentuh var secret (atau menurunkan penanda secret) -> 403 approval_required (FR-013). ?dryRun=true -> diff tanpa menyimpan. */
+        patch: operations["patchAppEnv"];
+        trace?: never;
+    };
+    "/admin/api/v1/apps/{appId}/env/{name}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003: sesi saja (token apa pun -> 403): nilai satu var secret; diaudit app.secret_revealed tanpa nilai (FR-011, Q14). Var tidak ada atau bukan secret -> 404. */
+        post: operations["revealAppEnvSecret"];
         delete?: never;
         options?: never;
         head?: never;
@@ -562,6 +584,38 @@ export interface components {
             proposeWith?: components["schemas"]["ProposeWith"];
             /** @description BARU 003; pada 403 insufficient_scope */
             requiredScopes?: components["schemas"]["Scope"][];
+        };
+        EnvVarView: {
+            name: string;
+            /** @description null untuk var secret bila pemanggil token scoped */
+            value?: string | null;
+            secret: boolean;
+            set: boolean;
+            /** @description sha256:<12 heksa pertama>; hanya untuk var secret */
+            fingerprint?: string;
+        };
+        EnvPatchRequest: {
+            set?: {
+                [key: string]: string;
+            };
+            unset?: string[];
+            /** @description Ubah penanda secret per nama; token scoped yang menurunkan secret -> false = aksi berbahaya */
+            secret?: {
+                [key: string]: boolean;
+            };
+        };
+        ConfigChangeResult: {
+            diff: {
+                name: string;
+                /** @enum {string} */
+                change: "add" | "update" | "remove";
+                secret: boolean;
+            }[];
+            argsChanged?: boolean;
+            requiresUnitApply: boolean;
+            requiresRestart: boolean;
+            requiresProposal?: string[];
+            proposeWith?: components["schemas"]["ProposeWith"];
         };
         /** @description BARU 003: permintaan usulan yang harus dibuat sebagai ganti aksi berbahaya (403 approval_required) */
         ProposeWith: {
@@ -1596,7 +1650,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        envVars: components["schemas"]["EnvVar"][];
+                        envVars: components["schemas"]["EnvVarView"][];
                     };
                 };
             };
@@ -1635,11 +1689,83 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         status: "updated";
-                        envVars: components["schemas"]["EnvVar"][];
+                        /** @description Sesi/legacy_full: EnvVar (v1). Token scoped: EnvVarView tanpa nilai secret (003 NC-38). */
+                        envVars: (components["schemas"]["EnvVar"] | components["schemas"]["EnvVarView"])[];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchAppEnv: {
+        parameters: {
+            query?: {
+                dryRun?: boolean;
+            };
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK (atau diff bila dryRun) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigChangeResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    revealAppEnvSecret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        value: string;
+                    };
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

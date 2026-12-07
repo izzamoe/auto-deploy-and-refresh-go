@@ -200,7 +200,7 @@ func (m *middleware) serveAuthorization(ctx context.Context, c *app.RequestConte
 		m.denyUnauthorized(c, basic, cookieErr)
 		return
 	}
-	if tokenForbidden(path) {
+	if tokenForbidden(path) || sessionOnlyRoute(c) {
 		httpx.WriteError(c, 403, httpx.CodeForbidden, "API tokens cannot use this endpoint")
 		c.Abort()
 		return
