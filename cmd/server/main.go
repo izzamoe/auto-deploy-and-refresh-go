@@ -25,10 +25,8 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/download"
 	"github.com/izzamoe/auto-deploy/internal/github"
-	"github.com/izzamoe/auto-deploy/internal/llmstxt"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
-	"github.com/izzamoe/auto-deploy/internal/webhook"
 )
 
 func main() {
@@ -296,24 +294,24 @@ func main() {
 	// publicPage lets the static admin shell load without a session (Q-17: it holds no
 	// data; every data endpoint and the event socket sit behind authMW).
 	publicPage := func(ctx context.Context, c *app.RequestContext) { c.Next(ctx) }
-	admin.RegisterSessionRoutesHertz(h, sessionHandler, authMW)
-	admin.RegisterTokenRoutesHertz(h, tokensHandler, authMW)
-	h.POST("/webhook", webhook.HandlerWithLimits(admissionSvc, webhook.Limits{ClientIP: clientIPs}))
-	llmstxt.RegisterRoutesHertz(h)
-	admin.RegisterAdminEventRoutesHertz(h, adminEventHub, authMW)
-	admin.RegisterAccountRoutesHertz(h, accountHandler, authMW)
-	admin.RegisterTelegramRoutesHertz(h, telegramHandler, authMW)
-	admin.RegisterGitHubRoutesHertz(h, githubConfigHandler, authMW)
-	admin.RegisterAppEnvRoutesHertz(h, appEnvHandler, authMW)
-	admin.RegisterAppArgsRoutesHertz(h, appArgsHandler, authMW)
-	admin.RegisterAdminAPIRoutesHertz(h, adminAPIHandler, authMW)
-	admin.RegisterReleasesRoutesHertz(h, releasesHandler, authMW)
-	admin.RegisterServiceUnitRoutesHertz(h, serviceUnitHandler, authMW)
-	admin.RegisterSystemRoutesHertz(h, systemLogsHandler, authMW)
-	// Pre-v1 paths stay for ONE release as deprecated aliases of the v1 routes (Q-7);
-	// register them after every v1 route.
-	admin.RegisterLegacyAPIAliases(h, authMW)
-	admin.RegisterAdminStaticRoutesHertz(h, publicPage)
+	RegisterAll(h, Deps{
+		AuthMW:      authMW,
+		PublicPage:  publicPage,
+		ClientIPs:   clientIPs,
+		Admission:   admissionSvc,
+		Session:     sessionHandler,
+		Tokens:      tokensHandler,
+		EventHub:    adminEventHub,
+		Account:     accountHandler,
+		Telegram:    telegramHandler,
+		GitHub:      githubConfigHandler,
+		AppEnv:      appEnvHandler,
+		AppArgs:     appArgsHandler,
+		AdminAPI:    adminAPIHandler,
+		Releases:    releasesHandler,
+		ServiceUnit: serviceUnitHandler,
+		SystemLogs:  systemLogsHandler,
+	})
 	go func() {
 		slog.Info("starting", "addr", serviceCfg.ListenAddr)
 		if err := h.Run(); err != nil {

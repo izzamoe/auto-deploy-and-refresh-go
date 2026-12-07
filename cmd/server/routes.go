@@ -1,0 +1,59 @@
+package main
+
+import (
+	"github.com/cloudwego/hertz/pkg/app"
+	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/izzamoe/auto-deploy/internal/admin"
+	"github.com/izzamoe/auto-deploy/internal/auth"
+	"github.com/izzamoe/auto-deploy/internal/llmstxt"
+	"github.com/izzamoe/auto-deploy/internal/webhook"
+)
+
+// Deps is everything RegisterAll mounts. main builds it from the real stores; tests
+// build it with fakes (or nil handlers: registration only takes method values).
+type Deps struct {
+	AuthMW     app.HandlerFunc
+	PublicPage app.HandlerFunc
+	ClientIPs  *auth.ClientIPResolver
+	Admission  webhook.Admitter
+
+	Session     *admin.SessionHandler
+	Tokens      *admin.TokensHandler
+	EventHub    *admin.AdminEventHub
+	Account     *admin.AccountHandler
+	Telegram    *admin.TelegramConfigHandler
+	GitHub      *admin.GitHubConfigHandler
+	AppEnv      *admin.AppEnvHandler
+	AppArgs     *admin.AppArgsHandler
+	AdminAPI    *admin.AdminAPIHandler
+	Releases    *admin.ReleasesHandler
+	ServiceUnit *admin.ServiceUnitAdminHandler
+	SystemLogs  *admin.SystemLogsHandler
+}
+
+// RegisterAll mounts every HTTP route of the server (NC-03). It is the single source
+// of the production route set: main uses it, and the route enumeration tests
+// (route↔OpenAPI contract, route↔scope registry) build an engine with it.
+//
+// Order matters: the pre-v1 aliases are created from the routes registered before
+// them, and the static admin shell is the last catch-all.
+func RegisterAll(h *server.Hertz, d Deps) {
+	admin.RegisterSessionRoutesHertz(h, d.Session, d.AuthMW)
+	admin.RegisterTokenRoutesHertz(h, d.Tokens, d.AuthMW)
+	h.POST("/webhook", webhook.HandlerWithLimits(d.Admission, webhook.Limits{ClientIP: d.ClientIPs}))
+	llmstxt.RegisterRoutesHertz(h)
+	admin.RegisterAdminEventRoutesHertz(h, d.EventHub, d.AuthMW)
+	admin.RegisterAccountRoutesHertz(h, d.Account, d.AuthMW)
+	admin.RegisterTelegramRoutesHertz(h, d.Telegram, d.AuthMW)
+	admin.RegisterGitHubRoutesHertz(h, d.GitHub, d.AuthMW)
+	admin.RegisterAppEnvRoutesHertz(h, d.AppEnv, d.AuthMW)
+	admin.RegisterAppArgsRoutesHertz(h, d.AppArgs, d.AuthMW)
+	admin.RegisterAdminAPIRoutesHertz(h, d.AdminAPI, d.AuthMW)
+	admin.RegisterReleasesRoutesHertz(h, d.Releases, d.AuthMW)
+	admin.RegisterServiceUnitRoutesHertz(h, d.ServiceUnit, d.AuthMW)
+	admin.RegisterSystemRoutesHertz(h, d.SystemLogs, d.AuthMW)
+	// Pre-v1 paths stay for ONE release as deprecated aliases of the v1 routes (Q-7);
+	// register them after every v1 route.
+	admin.RegisterLegacyAPIAliases(h, d.AuthMW)
+	admin.RegisterAdminStaticRoutesHertz(h, d.PublicPage)
+}
