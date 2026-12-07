@@ -35,6 +35,8 @@ type scopedEnv struct {
 	tokens *store.APITokenStore
 	env    *store.AppEnvStore
 	mw     app.HandlerFunc
+	api    *AdminAPIHandler
+	unit   *ServiceUnitAdminHandler
 	userID string
 	cookie string
 
@@ -99,7 +101,7 @@ func newScopedEnv(t *testing.T) *scopedEnv {
 	h.Use(httpx.RequestID())
 	RegisterAdminAPIRoutesHertz(h, api, mw)
 	RegisterServiceUnitRoutesHertz(h, unit, mw)
-	e.h, e.env, e.mw = h, envStore, mw
+	e.h, e.env, e.mw, e.api, e.unit = h, envStore, mw, api, unit
 	return e
 }
 

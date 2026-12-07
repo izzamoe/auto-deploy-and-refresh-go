@@ -276,6 +276,10 @@ func main() {
 		os.Exit(1)
 	}
 	appEnvHandler.SetEnvFlags(envFlags)
+	// 003 FR-016: logs, job logs, errorMsg and deploy notifications are redacted.
+	secretSource := admin.NewEnvSecretSource(appStore, appEnvStore, envFlags)
+	adminAPIHandler.SetSecretSource(secretSource)
+	coord.SetRedactor(secretSource.Redactor)
 	appArgsStore, err := store.NewAppArgsStore(db)
 	if err != nil {
 		slog.Error("app args store init failed", "err", err)
@@ -285,6 +289,8 @@ func main() {
 	appArgsHandler := admin.NewAppArgsHandler(appStore, appArgsStore)
 	serviceUnitHandler := admin.NewServiceUnitAdminHandler(appStore, appEnvStore, appArgsStore)
 	systemLogsHandler := admin.NewSystemLogsHandler(serviceCfg.SelfServiceName)
+	serviceUnitHandler.SetSecretSource(secretSource)
+	systemLogsHandler.SetSecretSource(secretSource)
 	// Protocol-3 mutation events (specs/002 plan.md section 4): every handler publishes
 	// after its change is committed.
 	adminAPIHandler.SetEventPublisher(adminEventHub)

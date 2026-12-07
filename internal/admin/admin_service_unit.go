@@ -24,8 +24,13 @@ type ServiceUnitAdminHandler struct {
 	store *store.AppStore
 	env   *store.AppEnvStore
 	args  *store.AppArgsStore
+	// secrets redacts the live journal of the app (003 FR-016); nil = patterns only.
+	secrets SecretSource
 	eventPublisher
 }
+
+// SetSecretSource gives the handler the secret values to redact from the live log.
+func (h *ServiceUnitAdminHandler) SetSecretSource(src SecretSource) { h.secrets = src }
 
 func NewServiceUnitAdminHandler(store *store.AppStore, env *store.AppEnvStore, args *store.AppArgsStore) *ServiceUnitAdminHandler {
 	return &ServiceUnitAdminHandler{store: store, env: env, args: args}
@@ -141,6 +146,7 @@ func (h *ServiceUnitAdminHandler) LiveLogsHertz(ctx context.Context, c *app.Requ
 		lines = maxLiveLogLines // a scoped token never reads the whole journal (NC-13)
 	}
 	logText, truncated := deploy.CaptureServiceLogsBounded(appRecord.ServiceName, lines, store.MaxLiveLogBytes)
+	logText = redactorFor(h.secrets, appRecord.ID).Redact(logText)
 	c.JSON(consts.StatusOK, map[string]any{"log": logText, "truncated": truncated})
 }
 

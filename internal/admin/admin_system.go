@@ -51,7 +51,12 @@ func parseLogLinesParam(c *app.RequestContext) int {
 type SystemLogsHandler struct {
 	// selfServiceName is the systemd unit name of auto-deploy itself.
 	selfServiceName string
+	// secrets redacts the journal with the secrets of every app (003 FR-016).
+	secrets SecretSource
 }
+
+// SetSecretSource gives the handler the secret values to redact from the journal.
+func (h *SystemLogsHandler) SetSecretSource(src SecretSource) { h.secrets = src }
 
 func NewSystemLogsHandler(selfServiceName string) *SystemLogsHandler {
 	return &SystemLogsHandler{selfServiceName: selfServiceName}
@@ -66,7 +71,7 @@ func (h *SystemLogsHandler) SelfLogsHertz(ctx context.Context, c *app.RequestCon
 	logText, truncated, cursor := deploy.CaptureServiceLogsWithCursor(h.selfServiceName, lines, store.MaxLiveLogBytes)
 	resp := map[string]any{
 		"service":   h.selfServiceName,
-		"log":       logText,
+		"log":       redactorAll(h.secrets).Redact(logText),
 		"truncated": truncated,
 	}
 	if cursor != "" {

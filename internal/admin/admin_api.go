@@ -30,8 +30,13 @@ type AdminAPIHandler struct {
 	cancel  *cancel.CancelService
 	// now is the clock of /stats; tests freeze it.
 	now func() time.Time
+	// secrets redacts job logs and errorMsg (003 FR-016); nil = patterns only.
+	secrets SecretSource
 	eventPublisher
 }
+
+// SetSecretSource gives the handler the secret values to redact from what it shows.
+func (h *AdminAPIHandler) SetSecretSource(src SecretSource) { h.secrets = src }
 
 // eventPublisher gives a handler the protocol-3 publisher (plan.md section 4). Handlers
 // publish only after their change is committed; without a publisher nothing is sent.
@@ -858,9 +863,11 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 			writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to list history")
 			return
 		}
+		history := h.jobResponses(app, jobs)
+		redactJobs(h.secrets, history)
 		c.JSON(consts.StatusOK, map[string]any{
 			"app":      appResponse(*app),
-			"history":  h.jobResponses(app, jobs),
+			"history":  history,
 			"total":    total,
 			"page":     page,
 			"pageSize": pageSize,
@@ -893,6 +900,7 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 	for _, job := range jobs {
 		history = append(history, jobResponse(appsByID[job.AppID], job, h.tracker))
 	}
+	redactJobs(h.secrets, history)
 	c.JSON(consts.StatusOK, map[string]any{
 		"history":  history,
 		"total":    total,
@@ -1077,7 +1085,9 @@ func (h *AdminAPIHandler) JobLogsHertz(ctx context.Context, c *app.RequestContex
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load job logs")
 		return
 	}
-	c.JSON(consts.StatusOK, map[string]any{"log": logText, "truncated": store.IsTruncatedJobLog(logText)})
+	truncated := store.IsTruncatedJobLog(logText)
+	logText = redactorFor(h.secrets, job.AppID).Redact(logText) // 003 FR-016: a job log is the app's journal
+	c.JSON(consts.StatusOK, map[string]any{"log": logText, "truncated": truncated})
 }
 
 func RegisterAdminAPIRoutesHertz(h *server.Hertz, handler *AdminAPIHandler, auth app.HandlerFunc) {

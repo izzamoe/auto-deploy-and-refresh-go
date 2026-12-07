@@ -126,6 +126,7 @@ func (h *AdminAPIHandler) GetStatsHertz(ctx context.Context, c *app.RequestConte
 		jr.RolledBack = &rolledBack
 		resp.Recent = append(resp.Recent, jr)
 	}
+	redactJobs(h.secrets, resp.Recent)
 	c.JSON(consts.StatusOK, resp)
 }
 

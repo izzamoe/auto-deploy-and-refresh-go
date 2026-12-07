@@ -24,6 +24,7 @@ import (
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/message"
+	"github.com/izzamoe/auto-deploy/internal/redact"
 )
 
 // jobQueueSize bounds how many pending notifications Manager buffers before
@@ -199,6 +200,7 @@ func (m *Manager) loop(ctx context.Context, sender messageSender) error {
 // internal queue is full, the message is dropped and logged rather than
 // blocking — a deploy-finished hook must never stall on a notifier.
 func (m *Manager) Notify(text string) {
+	text = redact.Text(text) // 003 FR-016: credential patterns never leave in a message
 	m.pending.Add(1)
 	select {
 	case m.jobs <- text:

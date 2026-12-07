@@ -12,6 +12,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/cancel"
 	"github.com/izzamoe/auto-deploy/internal/progress"
+	"github.com/izzamoe/auto-deploy/internal/redact"
 	"github.com/izzamoe/auto-deploy/internal/store"
 	"github.com/izzamoe/auto-deploy/internal/telegram"
 )
@@ -41,13 +42,15 @@ var (
 type CoordinatorRunner func(app *store.App, jobID, tag string) (store.DownloadSummary, error)
 
 type Coordinator struct {
-	apps        *store.AppStore
-	listApps    func() ([]store.App, error)                                                        // seam: tests count the idle queries (B23)
-	markDone    func(id string, success bool, errMsg string, summary *store.DownloadSummary) error // seam: tests inject failures (B26)
-	q           *store.DeployQueue
-	runner      CoordinatorRunner
-	tracker     *progress.ProgressTracker
-	notifier    telegram.Notifier
+	apps     *store.AppStore
+	listApps func() ([]store.App, error)                                                        // seam: tests count the idle queries (B23)
+	markDone func(id string, success bool, errMsg string, summary *store.DownloadSummary) error // seam: tests inject failures (B26)
+	q        *store.DeployQueue
+	runner   CoordinatorRunner
+	tracker  *progress.ProgressTracker
+	notifier telegram.Notifier
+	// redactorFor gives the redactor of an app for the deploy notification (003 FR-016).
+	redactorFor func(appID string) *redact.Redactor
 	logCapturer func(serviceName string, since time.Time) string
 	events      cancel.EventSink
 	wg          sync.WaitGroup
@@ -86,6 +89,24 @@ func (c *Coordinator) SetEventSink(s cancel.EventSink) {
 	c.mu.Lock()
 	c.events = s
 	c.mu.Unlock()
+}
+
+// SetRedactor sets how the deploy notification of an app is redacted (its secret env
+// values; the credential patterns apply anyway).
+func (c *Coordinator) SetRedactor(fn func(appID string) *redact.Redactor) {
+	c.mu.Lock()
+	c.redactorFor = fn
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) redact(appID, text string) string {
+	c.mu.Lock()
+	fn := c.redactorFor
+	c.mu.Unlock()
+	if fn == nil {
+		return redact.Text(text)
+	}
+	return fn(appID).Redact(text)
 }
 
 // SetNotifier attaches a Telegram (or other) notifier used to announce
@@ -297,7 +318,7 @@ func (c *Coordinator) runDeploy(app store.App, jobID, tag string) {
 		c.notify(fmt.Sprintf("✅ %s: deploy of %s succeeded", app.Name, tag))
 	} else {
 		slog.Error("coordinator: deploy failed", "app", app.ID, "tag", tag, "err", err)
-		c.notify(fmt.Sprintf("❌ %s: deploy of %s failed: %s", app.Name, tag, errMsg))
+		c.notify(fmt.Sprintf("❌ %s: deploy of %s failed: %s", app.Name, tag, c.redact(app.ID, errMsg)))
 	}
 }
 
