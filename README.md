@@ -235,6 +235,7 @@ The repository release workflow does not include that webhook call automatically
 | `COOKIE_SECURE` | `true` | No | `Secure` flag and `__Host-` name of the session cookie. Plain-HTTP use must set `false` explicitly |
 | `TRUSTED_PROXY_CIDRS` | empty | **Yes behind a proxy** | Comma-separated CIDRs/IPs whose `CF-Connecting-IP`/`X-Forwarded-For` are trusted; see [Reverse proxy and client IP](#reverse-proxy-and-client-ip) |
 | `GITHUB_TOKEN` | empty | No | Raises the GitHub API rate limit and enables private-repository downloads (also settable in the admin UI) |
+| `ARTIFACT_WAIT_SEC` | `120` | No | Seconds a **webhook** deploy waits for the release asset when the release already exists but its asset is not uploaded yet (CI calls the webhook before the upload finished); asks again every 20 s, then fails with `artifact_not_found`. `0` turns the wait off. Manual deploys and retries never wait |
 
 The former admin username/password variables are gone: accounts live in the database (first password in
 `initial-admin-password`); setting the old variables has no effect (a start-up warning names them).
