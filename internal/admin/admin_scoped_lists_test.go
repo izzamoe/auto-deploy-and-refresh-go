@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
 	"github.com/izzamoe/auto-deploy/internal/auth"
@@ -32,6 +33,8 @@ type scopedEnv struct {
 	apps   *store.AppStore
 	queue  *store.DeployQueue
 	tokens *store.APITokenStore
+	env    *store.AppEnvStore
+	mw     app.HandlerFunc
 	userID string
 	cookie string
 
@@ -96,7 +99,7 @@ func newScopedEnv(t *testing.T) *scopedEnv {
 	h.Use(httpx.RequestID())
 	RegisterAdminAPIRoutesHertz(h, api, mw)
 	RegisterServiceUnitRoutesHertz(h, unit, mw)
-	e.h = h
+	e.h, e.env, e.mw = h, envStore, mw
 	return e
 }
 
