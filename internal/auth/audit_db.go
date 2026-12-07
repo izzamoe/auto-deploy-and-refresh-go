@@ -88,6 +88,31 @@ func AuditAttempt(c *app.RequestContext, event string, attrs ...any) {
 	writeRow(c, event+".attempted", store.AuditOK, "", attrs)
 }
 
+// AuditRefusal writes the result row of a request refused before any principal was known
+// on a route AuditMutations does not cover (a GET), e.g. /deploy/v1 with a wrong deploy
+// token (contracts/deploy-token-jobs.md §6): outcome denied, failureCode = the API error
+// code of the answer, target = what was asked for (never a credential).
+func AuditRefusal(c *app.RequestContext, event, actorKind, failureCode, target string) {
+	auditMu.RLock()
+	resolver := auditClientIP
+	auditMu.RUnlock()
+	slog.Info("audit", "event", event, "requestId", httpx.FromContext(c), "userId", "", "ip", resolver.FromContext(c), "outcome", store.AuditDenied, "failureCode", failureCode)
+	sink := currentSink()
+	if sink == nil {
+		return
+	}
+	SetAuditActor(c, actorKind, "")
+	e := entryFor(c, event)
+	e.Outcome, e.FailureCode, e.ParamsJSON = store.AuditDenied, failureCode, "{}"
+	if target != "" {
+		e.Target = target
+	}
+	if err := sink.Append(e); err != nil {
+		slog.Error("audit: write failed", "event", event, "request_id", e.RequestID, "err", err)
+	}
+	c.Set(ctxAuditWritten, true)
+}
+
 // auditOutcomeOf is the outcome of a handler-written event.
 func auditOutcomeOf(event string) string {
 	switch event {

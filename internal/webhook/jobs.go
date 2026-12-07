@@ -165,6 +165,16 @@ func JobHandlers(cfg JobsConfig) (get, wait app.HandlerFunc) {
 	return get, wait
 }
 
+// EventDeployTokenJobRead is the audit row of a /deploy/v1 request refused by
+// authentication (contracts/deploy-token-jobs.md §6); successful reads are not audited.
+const EventDeployTokenJobRead = "deploy_token.job_read"
+
+// refuse answers a refused authentication and writes its audit row.
+func refuse(c *app.RequestContext, status int, code, msg string) {
+	apiFail(c, status, code, msg)
+	auth.AuditRefusal(c, EventDeployTokenJobRead, auth.ActorDeployToken, code, "job_id="+c.Param("jobId"))
+}
+
 // authenticate resolves the bearer webhook secret to its enabled app. Failures count in the
 // window shared with /webhook; a blocked client IP gets 429 + Retry-After.
 func (cfg JobsConfig) authenticate(c *app.RequestContext) (*store.App, bool) {
@@ -175,13 +185,13 @@ func (cfg JobsConfig) authenticate(c *app.RequestContext) (*store.App, bool) {
 			secs = 1
 		}
 		c.Header("Retry-After", strconv.Itoa(secs))
-		apiFail(c, consts.StatusTooManyRequests, httpx.CodeRateLimited, "rate limited")
+		refuse(c, consts.StatusTooManyRequests, httpx.CodeRateLimited, "rate limited")
 		return nil, false
 	}
 	secret, ok := strings.CutPrefix(string(c.GetHeader("Authorization")), "Bearer ")
 	if !ok || secret == "" {
 		cfg.Limits.Failures.Add(ip)
-		apiFail(c, consts.StatusUnauthorized, httpx.CodeUnauthorized, "unauthorized")
+		refuse(c, consts.StatusUnauthorized, httpx.CodeUnauthorized, "unauthorized")
 		return nil, false
 	}
 	a, err := cfg.Apps.GetBySecretHash(store.HashSecret(secret))
@@ -192,7 +202,7 @@ func (cfg JobsConfig) authenticate(c *app.RequestContext) (*store.App, bool) {
 	}
 	if a == nil { // unknown secret, API token, or a disabled app
 		cfg.Limits.Failures.Add(ip)
-		apiFail(c, consts.StatusUnauthorized, httpx.CodeUnauthorized, "unauthorized")
+		refuse(c, consts.StatusUnauthorized, httpx.CodeUnauthorized, "unauthorized")
 		return nil, false
 	}
 	return a, true
