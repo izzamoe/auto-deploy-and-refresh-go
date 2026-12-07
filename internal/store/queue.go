@@ -73,8 +73,14 @@ type DownloadSummary struct {
 }
 
 type DeployQueue struct {
-	onEnqueue  atomic.Pointer[func()] // wakes the coordinator (FR-048)
-	observer   atomic.Pointer[jobObserverBox]
+	onEnqueue atomic.Pointer[func()] // wakes the coordinator (FR-048)
+	observer  atomic.Pointer[jobObserverBox]
+	// extra are the observers added with AddJobObserver (003 R-A3: fan-out); an immutable
+	// slice replaced under extraMu.
+	extra   atomic.Pointer[[]*jobObserverBox]
+	extraMu sync.Mutex
+	// colsCache remembers that the 003 job columns exist (cols()).
+	colsCache  atomic.Pointer[jobColumns]
 	db         *sql.DB
 	maxPending int
 	// activeCache is an immutable snapshot of every non-terminal deploy job,
@@ -371,11 +377,52 @@ func (q *DeployQueue) SetJobObserver(o JobObserver) {
 	q.observer.Store(&jobObserverBox{o: o})
 }
 
-func (q *DeployQueue) observing() bool { return q.observer.Load() != nil }
+// AddJobObserver adds an observer next to the primary one (003: the job waiter) and returns
+// the func that removes it. Every observer is called on the writer's goroutine and must not
+// block.
+func (q *DeployQueue) AddJobObserver(o JobObserver) (remove func()) {
+	box := &jobObserverBox{o: o}
+	q.extraMu.Lock()
+	var cur []*jobObserverBox
+	if p := q.extra.Load(); p != nil {
+		cur = *p
+	}
+	next := append(append([]*jobObserverBox(nil), cur...), box)
+	q.extra.Store(&next)
+	q.extraMu.Unlock()
+	return func() {
+		q.extraMu.Lock()
+		defer q.extraMu.Unlock()
+		var cur []*jobObserverBox
+		if p := q.extra.Load(); p != nil {
+			cur = *p
+		}
+		next := make([]*jobObserverBox, 0, len(cur))
+		for _, b := range cur {
+			if b != box {
+				next = append(next, b)
+			}
+		}
+		q.extra.Store(&next)
+	}
+}
+
+func (q *DeployQueue) observing() bool {
+	if q.observer.Load() != nil {
+		return true
+	}
+	p := q.extra.Load()
+	return p != nil && len(*p) > 0
+}
 
 func (q *DeployQueue) notify(t JobTransition) {
 	if b := q.observer.Load(); b != nil {
 		b.o.OnJobTransition(t)
+	}
+	if p := q.extra.Load(); p != nil {
+		for _, b := range *p {
+			b.o.OnJobTransition(t)
+		}
 	}
 }
 
@@ -493,6 +540,7 @@ func (q *DeployQueue) enqueue(appID, tag, trigger string) (string, error) {
 }
 
 func (q *DeployQueue) DequeueNext(appID string) (id, tag string, err error) {
+	startedAt := q.cols().startedAt() // before the transaction takes the only connection
 	tx, err := q.db.Begin()
 	if err != nil {
 		return "", "", err
@@ -512,7 +560,7 @@ func (q *DeployQueue) DequeueNext(appID string) (id, tag string, err error) {
 	}
 
 	_, err = tx.Exec(
-		`UPDATE deploy_jobs SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		`UPDATE deploy_jobs SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP`+startedAt+` WHERE id = ?`,
 		id,
 	)
 	if err != nil {
@@ -547,7 +595,7 @@ func (q *DeployQueue) MarkDone(id string, success bool, errMsg string, summary *
 	}
 
 	res, err := q.db.Exec(
-		`UPDATE deploy_jobs SET status = ?, error_msg = ?, download_bytes = ?, download_duration_ms = ?, download_speed_bps = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('in_progress', 'cancel_requested')`,
+		`UPDATE deploy_jobs SET status = ?, error_msg = ?, download_bytes = ?, download_duration_ms = ?, download_speed_bps = ?, updated_at = CURRENT_TIMESTAMP`+q.cols().finishedAt()+` WHERE id = ? AND status IN ('in_progress', 'cancel_requested')`,
 		status, nullMsg, downloadBytes, downloadDurationMs, downloadSpeedBPS, id,
 	)
 	q.InvalidateActiveJobsCache()
@@ -639,9 +687,10 @@ var ErrSelfDeployInFlight = errors.New("self-deploy in flight: the restarted pro
 // none stays active forever (FR-044, NFR-007). It runs at startup, after a
 // self-deploy has been settled.
 func (q *DeployQueue) RecoverStale() error {
+	finishedAt := q.cols().finishedAt() // before any transaction takes the only connection
 	if !q.observing() {
 		_, err := q.db.Exec(
-			`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP WHERE status IN ('in_progress', 'cancel_requested')`,
+			`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP` + finishedAt + ` WHERE status IN ('in_progress', 'cancel_requested')`,
 		)
 		q.InvalidateActiveJobsCache()
 		return err
@@ -672,7 +721,7 @@ func (q *DeployQueue) RecoverStale() error {
 	}
 	rows.Close()
 	if _, err := tx.Exec(
-		`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP WHERE status IN ('in_progress', 'cancel_requested')`,
+		`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP` + finishedAt + ` WHERE status IN ('in_progress', 'cancel_requested')`,
 	); err != nil {
 		return err
 	}

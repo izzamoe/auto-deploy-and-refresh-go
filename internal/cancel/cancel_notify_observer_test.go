@@ -35,6 +35,16 @@ func (o *cancelObserver) endedWith(jobID string) (store.JobTransition, bool) {
 
 func TestCancel_TransitionNotifiesObservers(t *testing.T) {
 	q := newTestQueue(t, 10)
+	// The 003 job columns (finished_at) come from store.Migrate, which needs the app tables.
+	if _, err := store.NewAppStore(q.DB()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.NewAdminUserStore(q.DB()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(q.DB()); err != nil {
+		t.Fatal(err)
+	}
 	o := &cancelObserver{}
 	remove := q.AddJobObserver(o)
 	defer remove()
@@ -61,7 +71,7 @@ func TestCancel_TransitionNotifiesObservers(t *testing.T) {
 	if _, err := s.RequestJobCancel(running); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Checkpoint(running, DeployPhaseDownloading); err != nil {
+	if _, err := s.Checkpoint(running, DeployPhaseCleanupComplete); err != nil {
 		t.Fatal(err)
 	}
 	if tr, ok := o.endedWith(running); !ok || tr.Status != "canceled" {

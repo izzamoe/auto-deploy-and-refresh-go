@@ -45,10 +45,14 @@ type Coordinator struct {
 	apps     *store.AppStore
 	listApps func() ([]store.App, error)                                                        // seam: tests count the idle queries (B23)
 	markDone func(id string, success bool, errMsg string, summary *store.DownloadSummary) error // seam: tests inject failures (B26)
-	q        *store.DeployQueue
-	runner   CoordinatorRunner
-	tracker  *progress.ProgressTracker
-	notifier telegram.Notifier
+	// terminal holds, per job being ended, what markDone writes besides the status: rolled
+	// back, artifact digest (003: one terminal UPDATE, NC-15).
+	terminalMu sync.Mutex
+	terminal   map[string]store.TerminalUpdate
+	q          *store.DeployQueue
+	runner     CoordinatorRunner
+	tracker    *progress.ProgressTracker
+	notifier   telegram.Notifier
 	// redactorFor gives the redactor of an app for the deploy notification (003 FR-016).
 	redactorFor func(appID string) *redact.Redactor
 	logCapturer func(serviceName string, since time.Time) string
@@ -61,10 +65,9 @@ type Coordinator struct {
 }
 
 func NewCoordinator(apps *store.AppStore, q *store.DeployQueue, runner CoordinatorRunner, tracker *progress.ProgressTracker) *Coordinator {
-	return &Coordinator{
+	c := &Coordinator{
 		apps:       apps,
 		listApps:   apps.List,
-		markDone:   q.MarkDone,
 		q:          q,
 		runner:     runner,
 		tracker:    tracker,
@@ -72,6 +75,8 @@ func NewCoordinator(apps *store.AppStore, q *store.DeployQueue, runner Coordinat
 		activeApps: make(map[string]bool),
 		wake:       make(chan struct{}, 1),
 	}
+	c.markDone = c.markJobTerminal // MarkTerminal with the run's extras (003 R-A3)
+	return c
 }
 
 // Wake asks the scheduler to look at the queue now; it never blocks and coalesces.
@@ -292,16 +297,17 @@ func (c *Coordinator) runDeploy(app store.App, jobID, tag string) {
 		summaryPtr = &summary
 	}
 
+	rolledBack := errors.Is(err, store.ErrRolledBack)
+	// 003 (NC-15): status, rolled back and the artifact digest are written by ONE UPDATE,
+	// so whoever is told that the job ended reads the complete row.
+	c.setTerminalExtra(jobID, store.TerminalUpdate{RolledBack: rolledBack, ArtifactSHA256: summary.SHA256, ArtifactVerified: summary.Verified})
 	if markErr := c.markDoneWithRetry(jobID, success, errMsg, summaryPtr); markErr != nil {
 		slog.Error("coordinator: mark done failed", "id", jobID, "err", markErr)
 	}
-	if summary.SHA256 != "" {
-		if vErr := c.q.MarkArtifactVerification(jobID, summary.SHA256, summary.Verified); vErr != nil {
-			slog.Warn("coordinator: recording artifact verification failed", "id", jobID, "err", vErr)
-		}
-	}
-	rolledBack := errors.Is(err, store.ErrRolledBack)
+	c.setTerminalExtra(jobID, store.TerminalUpdate{}) // done with it
 	if rolledBack {
+		// rolled_back is already in the terminal row; MarkRolledBack (idempotent) keeps the
+		// v1 "rolled_back" transition after "finished" for the existing observers.
 		if rbErr := c.q.MarkRolledBack(jobID); rbErr != nil {
 			slog.Error("coordinator: mark rolled back failed", "id", jobID, "err", rbErr)
 		}
@@ -336,6 +342,35 @@ func (c *Coordinator) safeRun(app *store.App, jobID, tag string) (summary store.
 		}
 	}()
 	return c.runner(app, jobID, tag)
+}
+
+// setTerminalExtra records (or, with a zero value, forgets) what ending job jobID writes
+// besides its status.
+func (c *Coordinator) setTerminalExtra(jobID string, u store.TerminalUpdate) {
+	c.terminalMu.Lock()
+	defer c.terminalMu.Unlock()
+	if c.terminal == nil {
+		c.terminal = map[string]store.TerminalUpdate{}
+	}
+	if u == (store.TerminalUpdate{}) {
+		delete(c.terminal, jobID)
+		return
+	}
+	c.terminal[jobID] = u
+}
+
+// markJobTerminal is the default markDone: one MarkTerminal with the run's extras.
+func (c *Coordinator) markJobTerminal(id string, success bool, errMsg string, summary *store.DownloadSummary) error {
+	c.terminalMu.Lock()
+	u := c.terminal[id]
+	c.terminalMu.Unlock()
+	u.ID, u.ErrorMsg, u.Summary = id, errMsg, summary
+	u.Status = "failed"
+	if success {
+		u.Status = "succeeded"
+	}
+	_, err := c.q.MarkTerminal(u)
+	return err
 }
 
 // markDoneBackoff are the waits between MarkDone attempts (FR-051: a transient database

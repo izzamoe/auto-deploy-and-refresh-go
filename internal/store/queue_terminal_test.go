@@ -37,6 +37,20 @@ func (o *terminalObserver) kinds() []string {
 	return out
 }
 
+// newMigratedQueue is a queue on a database with every migration (the 003 job columns).
+func newMigratedQueue(t *testing.T) *DeployQueue {
+	t.Helper()
+	db := newHeadDB(t)
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	q, err := NewDeployQueue(db, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return q
+}
+
 func startedJob(t *testing.T, q *DeployQueue, app, tag string) string {
 	t.Helper()
 	id, err := q.EnqueueWithID(app, tag)
@@ -50,7 +64,7 @@ func startedJob(t *testing.T, q *DeployQueue, app, tag string) string {
 }
 
 func TestMarkTerminal_WritesAllTerminalColumns(t *testing.T) {
-	q := newTestQueue(t, 10)
+	q := newMigratedQueue(t)
 	id := startedJob(t, q, "app-1", "v1.0.0")
 	changed, err := q.MarkTerminal(TerminalUpdate{ID: id, Status: "failed", ErrorMsg: "health check failed", FailureCode: "health_url_failed",
 		PhaseAtEnd: "healthcheck", RolledBack: true, ArtifactSHA256: "abc123", ArtifactVerified: true, Summary: &DownloadSummary{Bytes: 10, DurationMs: 2, SpeedBPS: 5}})
@@ -71,7 +85,7 @@ func TestMarkTerminal_WritesAllTerminalColumns(t *testing.T) {
 }
 
 func TestObserver_NotifiedAfterTerminalRowComplete(t *testing.T) {
-	q := newTestQueue(t, 10)
+	q := newMigratedQueue(t)
 	o := &terminalObserver{q: q}
 	remove := q.AddJobObserver(o)
 	defer remove()
@@ -89,7 +103,7 @@ func TestObserver_NotifiedAfterTerminalRowComplete(t *testing.T) {
 }
 
 func TestObserver_MultipleSubscribers(t *testing.T) {
-	q := newTestQueue(t, 10)
+	q := newMigratedQueue(t)
 	primary := &terminalObserver{}
 	q.SetJobObserver(primary)
 	a, b := &terminalObserver{}, &terminalObserver{}
@@ -115,7 +129,7 @@ func TestObserver_MultipleSubscribers(t *testing.T) {
 }
 
 func TestRecoverStale_SetsFinishedAt(t *testing.T) {
-	q := newTestQueue(t, 10)
+	q := newMigratedQueue(t)
 	id := startedJob(t, q, "app-1", "v1.0.0")
 	if err := q.RecoverStale(); err != nil {
 		t.Fatal(err)
