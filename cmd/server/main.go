@@ -226,6 +226,14 @@ func main() {
 		Tokens:       apiTokens,
 		TokenLimiter: auth.NewWindow(auth.TokenFailureMax, auth.TokenFailureWindow, nil),
 		ClientIP:     clientIPs,
+		// Routes keyed by a job id check the job's app against a scoped token's apps.
+		JobApp: func(jobID string) (string, bool) {
+			job, err := q.GetJob(jobID)
+			if err != nil {
+				return "", false // unknown job or lookup failure: 404 (fail closed)
+			}
+			return job.AppID, true
+		},
 	})
 	sessionHandler := admin.NewSessionHandler(admin.SessionHandlerConfig{
 		Sessions: sessionMgr,

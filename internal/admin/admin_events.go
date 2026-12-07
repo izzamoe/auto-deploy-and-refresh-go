@@ -165,6 +165,7 @@ func (h *AdminEventHub) SetTokenChecker(tc TokenChecker) { h.tokens = tc }
 type eventToken struct {
 	userID  string
 	tokenID string
+	scoped  bool // a scoped API token (003): protocol 3 only (R-C4)
 }
 
 // credentialWatch re-checks the credential of an open socket every
@@ -208,6 +209,9 @@ const (
 	closeLagging             websocket.StatusCode = 4408 // 002: the client could not keep up
 	closeAbuse               websocket.StatusCode = 4429 // 002: repeated op policy violations
 	closeProtocolUnsupported websocket.StatusCode = 4409
+	// closeScopedProtocol: a scoped API token opened the protocol-2 socket, which has no
+	// per-client principal and cannot be filtered per app (003 R-C4).
+	closeScopedProtocol websocket.StatusCode = 4403
 )
 
 // eventSession identifies the session a socket was opened with, so the hub can notice
@@ -252,6 +256,10 @@ func (h *AdminEventHub) serveEvents(w http.ResponseWriter, r *http.Request, sess
 			_ = c.Close(closeProtocolUnsupported, "unsupported protocol")
 			return
 		}
+	}
+	if tok != nil && tok.scoped {
+		_ = c.Close(closeScopedProtocol, "scoped tokens need protocol 3")
+		return
 	}
 
 	client := h.addClient()
@@ -544,7 +552,7 @@ func (h *AdminEventHub) EventsWebSocketHertz(ctx context.Context, c *app.Request
 		case auth.KindSession:
 			sess = &eventSession{sessionID: p.SessionID, userID: p.UserID, tokenVersion: p.TokenVersion, expiresAt: p.ExpiresAt}
 		case auth.KindToken:
-			tok = &eventToken{userID: p.UserID, tokenID: p.TokenID}
+			tok = &eventToken{userID: p.UserID, tokenID: p.TokenID, scoped: p.IsScoped()}
 		}
 	}
 	var extra http.Header

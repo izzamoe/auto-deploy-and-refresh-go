@@ -106,9 +106,8 @@ func toTokenJSON(t store.APIToken) apiTokenJSON {
 
 // ListHertz handles GET /tokens.
 func (h *TokensHandler) ListHertz(ctx context.Context, c *app.RequestContext) {
-	p, ok := auth.PrincipalFrom(c)
+	p, ok := tokenSessionPrincipal(c)
 	if !ok {
-		httpx.WriteError(c, 401, httpx.CodeSessionExpired, "Session expired or not signed in")
 		return
 	}
 	list, err := h.tokens.List(p.UserID)
@@ -126,9 +125,8 @@ func (h *TokensHandler) ListHertz(ctx context.Context, c *app.RequestContext) {
 
 // CreateHertz handles POST /tokens: the full value is returned once.
 func (h *TokensHandler) CreateHertz(ctx context.Context, c *app.RequestContext) {
-	p, ok := auth.PrincipalFrom(c)
+	p, ok := tokenSessionPrincipal(c)
 	if !ok {
-		httpx.WriteError(c, 401, httpx.CodeSessionExpired, "Session expired or not signed in")
 		return
 	}
 	var body struct {
@@ -164,9 +162,8 @@ func (h *TokensHandler) CreateHertz(ctx context.Context, c *app.RequestContext) 
 
 // RevokeHertz handles DELETE /tokens/:id.
 func (h *TokensHandler) RevokeHertz(ctx context.Context, c *app.RequestContext) {
-	p, ok := auth.PrincipalFrom(c)
+	p, ok := tokenSessionPrincipal(c)
 	if !ok {
-		httpx.WriteError(c, 401, httpx.CodeSessionExpired, "Session expired or not signed in")
 		return
 	}
 	id := c.Param("id")
@@ -183,6 +180,23 @@ func (h *TokensHandler) RevokeHertz(ctx context.Context, c *app.RequestContext) 
 	h.notifyRevoked() // the token's event sockets close 4401 now (T089 CR-4)
 	h.publish(c, events.AccountChanged(p.UserID, events.SectionTokens))
 	c.Status(204)
+}
+
+// tokenSessionPrincipal returns the session principal of a token-management request.
+// The middleware already refuses API tokens on these routes (tokenForbidden, scope
+// registry SessionOnlyRoutes); this second check keeps the rule if a route is ever
+// mounted without it (NC-07, FR-009).
+func tokenSessionPrincipal(c *app.RequestContext) (auth.Principal, bool) {
+	p, ok := auth.PrincipalFrom(c)
+	if !ok {
+		httpx.WriteError(c, 401, httpx.CodeSessionExpired, "Session expired or not signed in")
+		return auth.Principal{}, false
+	}
+	if p.Kind != auth.KindSession {
+		httpx.WriteError(c, 403, httpx.CodeForbidden, "API tokens cannot use this endpoint")
+		return auth.Principal{}, false
+	}
+	return p, true
 }
 
 // RegisterTokenRoutesHertz mounts the token endpoints behind the auth middleware.
