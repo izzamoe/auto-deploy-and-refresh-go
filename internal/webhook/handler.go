@@ -96,6 +96,10 @@ func HandlerWithLimits(adm Admitter, lim Limits) app.HandlerFunc {
 			return
 		}
 		result := adm.Admit(strings.TrimPrefix(authHeader, "Bearer "), body.Tag)
+		if result.App != nil {
+			// 003 FR-017: the audit row of this request names the deploy token's app.
+			auth.SetAuditActor(c, auth.ActorDeployToken, result.App.ID)
+		}
 		switch result.Outcome {
 		case admission.OutcomeUnauthorized:
 			unauthorized()

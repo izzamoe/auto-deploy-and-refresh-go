@@ -200,6 +200,9 @@ func (m *middleware) serveAuthorization(ctx context.Context, c *app.RequestConte
 		m.denyUnauthorized(c, basic, cookieErr)
 		return
 	}
+	// The authenticated token is known from here on, also for a request refused below: its
+	// audit row (003 FR-018) names the token. Handlers never run for a refused request.
+	c.Set(ctxKeyPrincipal, principal)
 	if tokenForbidden(path) || sessionOnlyRoute(c) {
 		httpx.WriteError(c, 403, httpx.CodeForbidden, "API tokens cannot use this endpoint")
 		c.Abort()

@@ -114,6 +114,7 @@ func (h *ServiceUnitAdminHandler) ApplyServiceUnitHertz(ctx context.Context, c *
 		return
 	}
 
+	auth.AuditAttempt(c, "service_unit.applied") // FR-018: before the host is changed
 	if err := deploy.ApplyServiceUnit(*appRecord); err != nil {
 		if deploy.IsRefuseOverwriteError(err) {
 			httpx.WriteErrorWith(c, consts.StatusConflict, httpx.CodeUnitUnmanaged,
@@ -172,6 +173,7 @@ func (h *ServiceUnitAdminHandler) ControlServiceHertz(ctx context.Context, c *ap
 		writeAdminAPIErrorHertz(c, consts.StatusBadRequest, "Unsupported service action")
 		return
 	}
+	auth.AuditAttempt(c, "service.control", "action", action) // FR-018: before the host is changed
 	out, err := deploy.ControlService(appRecord.ServiceName, action)
 	h.refreshService(appRecord.ID) // service.status at once for every tab, even after a failed action
 	if err != nil {

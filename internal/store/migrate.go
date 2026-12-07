@@ -41,7 +41,7 @@ var v2Columns = []columnAdd{
 // v2Statements are the new phase-1 tables and indexes (data-model §1.2-§1.4).
 var v2Statements = []string{
 	appEnvFlagsDDL, // env_flags_store.go (one definition for Migrate and the store)
-	auditLogDDL, // audit_store.go (one definition for Migrate and the store)
+	auditLogDDL,    // audit_store.go (one definition for Migrate and the store)
 	auditLogIndexes[0], auditLogIndexes[1], auditLogIndexes[2],
 	`CREATE TABLE IF NOT EXISTS idempotency_keys (
 		scope_key      TEXT NOT NULL,

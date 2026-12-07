@@ -194,6 +194,13 @@ func (e *auditEnv) send(method, path, requestID string, hdr map[string]string, b
 
 func TestAudit_EveryMutationOneRow(t *testing.T) {
 	e := newAuditEnv(t)
+	// The webhook (deploy token) first: the loop below toggles the app off.
+	if st := e.send("POST", "/webhook", "audit-webhook", map[string]string{"Authorization": "Bearer " + e.secret}, `{"tag":"v9.0.0"}`); st != 202 {
+		t.Fatalf("webhook: %d", st)
+	}
+	if rows := e.rows(t, "audit-webhook"); len(rows) != 1 || rows[0].ActorKind != "deploy_token" || rows[0].Outcome != "ok" {
+		t.Errorf("webhook rows = %+v, want one ok row of a deploy_token", rows)
+	}
 	raw, err := os.ReadFile("testdata/routes.golden")
 	must(t, err)
 	n := 0
@@ -231,13 +238,7 @@ func TestAudit_EveryMutationOneRow(t *testing.T) {
 		t.Fatalf("only %d mutation requests ran", n)
 	}
 
-	// The webhook (deploy token) and a request without credentials.
-	if st := e.send("POST", "/webhook", "audit-webhook", map[string]string{"Authorization": "Bearer " + e.secret}, `{"tag":"v9.0.0"}`); st != 202 {
-		t.Fatalf("webhook: %d", st)
-	}
-	if rows := e.rows(t, "audit-webhook"); len(rows) != 1 || rows[0].ActorKind != "deploy_token" || rows[0].Outcome != "ok" {
-		t.Errorf("webhook rows = %+v, want one ok row of a deploy_token", rows)
-	}
+	// A request without credentials.
 	e.send("POST", "/admin/api/v1/apps/"+e.appID+"/toggle", "audit-anon", nil, "{}")
 	if rows := e.rows(t, "audit-anon"); len(rows) != 1 || rows[0].Outcome != "denied" || rows[0].ActorKind != "anonymous" {
 		t.Errorf("unauthenticated mutation rows = %+v, want one denied row", rows)

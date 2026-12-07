@@ -675,9 +675,32 @@ func (h *AdminAPIHandler) UpdateAppHertz(ctx context.Context, c *app.RequestCont
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load updated app")
 		return
 	}
-	auth.AuditRequest(c, auth.EventAppUpdated, "", "appId", id)
+	auth.AuditRequest(c, auth.EventAppUpdated, "", "appId", id, "fields", changedAppFields(app, updated))
 	h.publishAppUpserted(c, *updated)
 	c.JSON(consts.StatusOK, map[string]any{"status": "updated", "app": appResponse(*updated)})
+}
+
+// changedAppFields lists the names (never the values) of the app fields an update changed,
+// for the app.updated audit row (003 FR-018).
+func changedAppFields(before, after *store.App) string {
+	var out []string
+	add := func(name string, changed bool) {
+		if changed {
+			out = append(out, name)
+		}
+	}
+	add("name", before.Name != after.Name)
+	add("binaryPath", before.BinaryPath != after.BinaryPath)
+	add("serviceName", before.ServiceName != after.ServiceName)
+	add("githubRepo", before.GithubRepo != after.GithubRepo)
+	add("artifactName", before.ArtifactName != after.ArtifactName)
+	add("enabled", before.Enabled != after.Enabled)
+	add("webhookSecret", before.WebhookSecretHash != after.WebhookSecretHash)
+	add("runAsUser", before.RunAsUser != after.RunAsUser)
+	add("hardening", before.Hardening != after.Hardening)
+	add("healthUrl", before.HealthURL != after.HealthURL)
+	add("requireDigest", before.RequireDigest != after.RequireDigest)
+	return strings.Join(out, ",")
 }
 
 // DeleteAppHertz removes the app with its env vars, args and jobs in ONE
@@ -703,6 +726,7 @@ func (h *AdminAPIHandler) DeleteAppHertz(ctx context.Context, c *app.RequestCont
 		}
 	}
 
+	auth.AuditAttempt(c, auth.EventAppDeleted, "removeUnitFile", removeUnitFile) // FR-018: before the change
 	if err := h.store.Delete(id); err != nil {
 		if errors.Is(err, store.ErrActiveDeployExists) {
 			writeAdminAPIErrorHertz(c, consts.StatusConflict, "Cannot delete app with active deploy")
@@ -940,7 +964,7 @@ func (h *AdminAPIHandler) RetryHistoryJobHertz(ctx context.Context, c *app.Reque
 		return
 	}
 
-	auth.AuditRequest(c, auth.EventDeployManual, "", "retryJobId", retryJobID, "retryOf", c.Param("id"))
+	auth.AuditRequest(c, auth.EventDeployRetry, "", "appId", job.AppID, "retryJobId", retryJobID, "retryOf", c.Param("id"))
 	c.JSON(consts.StatusAccepted, map[string]string{"status": "queued", "jobId": retryJobID})
 }
 

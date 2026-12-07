@@ -105,6 +105,15 @@ func main() {
 		db.Close()
 		os.Exit(1)
 	}
+	// 003 R-D1: every audit event is also a row of audit_log (append-only); a mutation is
+	// refused while the audit log cannot be written (FR-022).
+	auditStore, err := store.NewAuditStore(db)
+	if err != nil {
+		slog.Error("audit store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	auth.SetAuditSink(auditStore)
 	// First start: create the admin account with a random one-time password in an
 	// owner-only file next to the database (Q-3). Only the path is logged.
 	if created, passwordPath, err := adminUsers.EnsureInitialAdmin(filepath.Dir(serviceCfg.QueueDBPath)); err != nil {

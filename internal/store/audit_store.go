@@ -101,6 +101,20 @@ type execer interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
+// Check proves that a row can be written right now (FR-022 fail-closed probe): one insert
+// inside a transaction that is rolled back.
+func (s *AuditStore) Check() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("audit_store: check: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO audit_log (actor_kind, event, outcome) VALUES ('system', 'audit.check', 'ok')`); err != nil {
+		return fmt.Errorf("audit_store: check: %w", err)
+	}
+	return nil
+}
+
 // Append writes e (At defaults to now) and sets e.ID.
 func (s *AuditStore) Append(e *AuditEntry) error { return s.appendWith(s.db, e) }
 
