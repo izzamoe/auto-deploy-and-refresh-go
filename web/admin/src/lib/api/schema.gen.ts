@@ -208,7 +208,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deploy manual; tag tidak valid = 400 invalid_tag (B15) */
+        /** Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a) */
         post: operations["deployApp"];
         delete?: never;
         options?: never;
@@ -1219,6 +1219,8 @@ export interface components {
         XAdminRequest: "true";
         /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
         AdminClientId: string;
+        /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+        IdempotencyKey: string;
         /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
         WaitTimeout: number;
         /** @description Jumlah baris; default 100; maks 5000; all dibatasi byte (FR-058) */
@@ -1744,6 +1746,8 @@ export interface operations {
                 "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
                 /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
                 "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
                 appId: components["parameters"]["AppId"];
@@ -1781,8 +1785,17 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023) */
+            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable) */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain (003 FR-029a) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2609,7 +2622,10 @@ export interface operations {
     webhookDeploy: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2650,6 +2666,24 @@ export interface operations {
             };
             /** @description Secret salah */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResult"];
+                };
+            };
+            /** @description BARU 003: idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResult"];
+                };
+            };
+            /** @description BARU 003: idempotency_conflict (Idempotency-Key sama, tag lain) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

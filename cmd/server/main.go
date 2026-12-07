@@ -305,6 +305,9 @@ func main() {
 	// 003 FR-016: logs, job logs, errorMsg and deploy notifications are redacted.
 	secretSource := admin.NewEnvSecretSource(appStore, appEnvStore, envFlags)
 	adminAPIHandler.SetSecretSource(secretSource)
+	idempotency := store.NewIdempotencyStore(db) // 003 FR-029a: Idempotency-Key of /webhook and the manual deploy
+	adminAPIHandler.SetIdempotencyStore(idempotency)
+	go sweepIdempotency(ctx, idempotency)
 	jobsHandler := admin.NewJobsHandler(appStore, q, jobWaiter) // 003 FR-024, FR-026
 	jobsHandler.SetSecretSource(secretSource)
 	coord.SetRedactor(secretSource.Redactor)
@@ -353,6 +356,7 @@ func main() {
 		ClientIPs:   clientIPs,
 		Admission:   admissionSvc,
 		DeployJobs:  webhook.JobsConfig{Apps: appStore, Jobs: q, Waiter: jobWaiter},
+		Idempotency: idempotency,
 		Session:     sessionHandler,
 		Tokens:      tokensHandler,
 		EventHub:    adminEventHub,
@@ -452,4 +456,22 @@ func (r queueSelfDeployResolver) MarkSelfDeployRolledBack(jobID, message string)
 		return err
 	}
 	return r.q.MarkRolledBack(jobID)
+}
+
+// sweepIdempotency removes Idempotency-Key answers older than 24 h, hourly (003 FR-029a, Q15).
+func sweepIdempotency(ctx context.Context, st *store.IdempotencyStore) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		if n, err := st.Sweep(time.Now().Add(-store.IdempotencyTTL)); err != nil {
+			slog.Warn("idempotency sweep failed", "err", err)
+		} else if n > 0 {
+			slog.Info("idempotency keys expired", "deleted", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

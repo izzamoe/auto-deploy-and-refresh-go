@@ -31,6 +31,9 @@ type Limits struct {
 	Failures *auth.Window
 	// ClientIP resolves the client address (TRUSTED_PROXY_CIDRS aware).
 	ClientIP *auth.ClientIPResolver
+	// Idempotency, when set, honours the Idempotency-Key header of /webhook (003 FR-029a);
+	// the namespace is the app of the secret.
+	Idempotency httpx.IdempotencyStore
 }
 
 // Admitter is what the handler needs from the admission service.
@@ -55,7 +58,8 @@ type response struct {
 // so the handler authenticates BEFORE parsing the body (003 NC-32): a wrong secret with a
 // broken body is a 401 that counts toward the failure limit, not a 400.
 type Authenticator interface {
-	Authenticate(secret string) (bool, error)
+	// Authenticate returns the id of the enabled app of the secret, "" for none.
+	Authenticate(secret string) (appID string, err error)
 }
 
 // jobResponse is a queued/duplicate answer with the job handle (when the admitter knows it).
@@ -110,18 +114,38 @@ func HandlerWithLimits(adm Admitter, lim Limits) app.HandlerFunc {
 			unauthorized()
 			return
 		}
+		appID := ""
 		if a, ok := adm.(Authenticator); ok {
-			known, err := a.Authenticate(strings.TrimPrefix(authHeader, "Bearer "))
+			id, err := a.Authenticate(strings.TrimPrefix(authHeader, "Bearer "))
 			if err != nil {
 				slog.Error("webhook authentication failed", "err", err, "request_id", httpx.FromContext(c))
 				fail(c, consts.StatusInternalServerError, httpx.CodeInternalError, "internal error")
 				return
 			}
-			if !known {
+			if id == "" {
 				unauthorized()
 				return
 			}
+			appID = id
 		}
+		key, ok := httpx.IdempotencyKey(c)
+		if !ok {
+			fail(c, consts.StatusBadRequest, httpx.CodeValidationFailed, "invalid Idempotency-Key (1-128 characters of A-Z a-z 0-9 . _ : -)")
+			return
+		}
+		if key != "" && lim.Idempotency != nil && appID != "" {
+			httpx.RunIdempotent(c, lim.Idempotency, "app:"+appID, key, "POST /webhook",
+				func(status int, code, msg string, _ bool) { fail(c, status, code, msg) },
+				func() { admit(c, adm, authHeader, unauthorized) })
+			return
+		}
+		admit(c, adm, authHeader, unauthorized)
+	}
+}
+
+// admit parses the body, enqueues through the admission service and answers.
+func admit(c *app.RequestContext, adm Admitter, authHeader string, unauthorized func()) {
+	{
 		var body struct {
 			Tag string `json:"tag"`
 		}

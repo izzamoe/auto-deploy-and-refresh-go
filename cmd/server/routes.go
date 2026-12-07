@@ -5,6 +5,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/izzamoe/auto-deploy/internal/admin"
 	"github.com/izzamoe/auto-deploy/internal/auth"
+	"github.com/izzamoe/auto-deploy/internal/httpx"
 	"github.com/izzamoe/auto-deploy/internal/llmstxt"
 	"github.com/izzamoe/auto-deploy/internal/webhook"
 )
@@ -19,6 +20,8 @@ type Deps struct {
 	// DeployJobs serves /deploy/v1/jobs/* (003 FR-025); its Limits are ignored: RegisterAll
 	// shares one failure window between /webhook and /deploy/v1.
 	DeployJobs webhook.JobsConfig
+	// Idempotency stores Idempotency-Key answers of /webhook (003 FR-029a); nil = off.
+	Idempotency httpx.IdempotencyStore
 
 	Session     *admin.SessionHandler
 	Tokens      *admin.TokensHandler
@@ -46,6 +49,7 @@ func RegisterAll(h *server.Hertz, d Deps) {
 	admin.RegisterSessionRoutesHertz(h, d.Session, d.AuthMW)
 	admin.RegisterTokenRoutesHertz(h, d.Tokens, d.AuthMW)
 	deployLimits := webhook.NewLimits(d.ClientIPs) // failed secrets of /webhook and /deploy/v1 count together
+	deployLimits.Idempotency = d.Idempotency       // nil: Idempotency-Key ignored
 	h.POST("/webhook", webhook.HandlerWithLimits(d.Admission, deployLimits))
 	jobs := d.DeployJobs
 	jobs.Limits = deployLimits

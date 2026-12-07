@@ -32,11 +32,15 @@ type AdminAPIHandler struct {
 	now func() time.Time
 	// secrets redacts job logs and errorMsg (003 FR-016); nil = patterns only.
 	secrets SecretSource
+	idem    httpx.IdempotencyStore // nil: Idempotency-Key is ignored
 	eventPublisher
 }
 
 // SetSecretSource gives the handler the secret values to redact from what it shows.
 func (h *AdminAPIHandler) SetSecretSource(src SecretSource) { h.secrets = src }
+
+// SetIdempotencyStore enables Idempotency-Key on the manual deploy (003 FR-029a).
+func (h *AdminAPIHandler) SetIdempotencyStore(st httpx.IdempotencyStore) { h.idem = st }
 
 // eventPublisher gives a handler the protocol-3 publisher (plan.md section 4). Handlers
 // publish only after their change is committed; without a publisher nothing is sent.
@@ -803,6 +807,36 @@ func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.Reque
 	if !requireAdminAPIJSONRequestHertz(c) {
 		return
 	}
+	key, ok := httpx.IdempotencyKey(c)
+	if !ok {
+		writeError(c, consts.StatusBadRequest, httpx.CodeValidationFailed, "Validation failed",
+			httpx.FieldError{Field: httpx.IdempotencyHeader, Code: httpx.CodeValidationFailed, Message: "Idempotency-Key must be 1-128 characters of A-Z a-z 0-9 . _ : -"})
+		return
+	}
+	if key != "" && h.idem != nil {
+		// 003 FR-029a: per credential (session user or API token).
+		httpx.RunIdempotent(c, h.idem, idempotencyScope(c), key, "POST /admin/api/v1/apps/:id/deploy",
+			func(status int, code, msg string, retryable bool) {
+				httpx.WriteErrorWith(c, status, code, msg, httpx.ErrorExtras{Retryable: &retryable})
+			},
+			func() { h.manualDeploy(c) })
+		return
+	}
+	h.manualDeploy(c)
+}
+
+// idempotencyScope is the credential namespace of Idempotency-Key.
+func idempotencyScope(c *app.RequestContext) string {
+	if p, ok := auth.PrincipalFrom(c); ok {
+		if p.Kind == auth.KindToken {
+			return "token:" + p.TokenID
+		}
+		return "session:" + p.UserID
+	}
+	return "anonymous"
+}
+
+func (h *AdminAPIHandler) manualDeploy(c *app.RequestContext) {
 
 	id := c.Param("id")
 	app, ok := h.getAppOr404(c, id)

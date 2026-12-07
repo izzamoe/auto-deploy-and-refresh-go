@@ -76,14 +76,14 @@ func (s *AdmissionService) Admit(bearerToken, tag string) AdmissionResult {
 	return AdmissionResult{Outcome: OutcomeQueued, App: app, Tag: tag, JobID: jobID}
 }
 
-// Authenticate reports whether the webhook secret belongs to an enabled app (the webhook
-// handler checks it before parsing the body, 003 NC-32).
-func (s *AdmissionService) Authenticate(secret string) (bool, error) {
+// Authenticate returns the id of the enabled app the webhook secret belongs to, "" for
+// none (the webhook handler checks it before parsing the body, 003 NC-32).
+func (s *AdmissionService) Authenticate(secret string) (string, error) {
 	app, err := s.resolveApp(secret)
-	if err != nil {
-		return false, err
+	if err != nil || app == nil {
+		return "", err
 	}
-	return app != nil, nil
+	return app.ID, nil
 }
 
 func (s *AdmissionService) resolveApp(bearerToken string) (*store.App, error) {

@@ -370,10 +370,11 @@ paths:
     post:
       tags: [apps]
       operationId: deployApp
-      summary: "Deploy manual; tag tidak valid = 400 invalid_tag (B15)"
+      summary: "Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a)"
       parameters:
         - $ref: "#/components/parameters/XAdminRequest"
         - $ref: "#/components/parameters/AdminClientId"
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -402,7 +403,12 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023)"
+          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain (003 FR-029a)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1009,6 +1015,8 @@ paths:
     post:
       tags: [webhook]
       operationId: webhookDeploy
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       summary: "Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app, diperiksa sebelum body dibaca. 202/200 duplicate kini memuat jobId, statusUrl, waitUrl (aditif, 003 FR-023)."
       security:
         - webhookSecret: []
@@ -1039,6 +1047,16 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookResult" }
         "401":
           description: Secret salah
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookResult" }
+        "409":
+          description: "BARU 003: idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookResult" }
+        "422":
+          description: "BARU 003: idempotency_conflict (Idempotency-Key sama, tag lain)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
@@ -1140,6 +1158,12 @@ components:
       required: false
       description: "BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat)."
       schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,32}$" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: "BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict."
+      schema: { type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$" }
     WaitTimeout:
       name: timeout
       in: query
