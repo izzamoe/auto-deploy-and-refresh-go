@@ -40,13 +40,7 @@ var v2Columns = []columnAdd{
 
 // v2Statements are the new phase-1 tables and indexes (data-model §1.2-§1.4).
 var v2Statements = []string{
-	`CREATE TABLE IF NOT EXISTS app_env_flags (
-		app_id     TEXT NOT NULL,
-		name       TEXT NOT NULL,
-		secret     INTEGER NOT NULL DEFAULT 1,
-		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		PRIMARY KEY (app_id, name)
-	)`,
+	appEnvFlagsDDL, // env_flags_store.go (one definition for Migrate and the store)
 	`CREATE TABLE IF NOT EXISTS audit_log (
 		id            INTEGER PRIMARY KEY AUTOINCREMENT,
 		at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
