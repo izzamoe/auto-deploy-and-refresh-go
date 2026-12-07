@@ -1051,6 +1051,22 @@ components:
         - unsupported_media_type
         - payload_too_large
         - method_not_allowed
+        - approval_required
+        - insufficient_scope
+        - token_expired
+        - idempotency_conflict
+        - proposal_not_owner
+        - proposal_not_approved
+        - proposal_stale
+        - proposal_already_executed
+        - proposal_expired
+        - reauth_required
+        - rollback_target_invalid
+        - staging_not_passed
+        - manifest_invalid
+        - secret_in_manifest
+        - unit_missing
+        - unit_unmanaged
     FieldError:
       type: object
       required: [code, message]
@@ -1069,6 +1085,79 @@ components:
           type: array
           items: { $ref: "#/components/schemas/FieldError" }
         requestId: { type: string }
+        retryable: { type: boolean, description: "BARU 003: boleh diulang tanpa perubahan" }
+        hint: { type: string, description: "BARU 003; teks statis" }
+        activeJobId: { type: string, description: "BARU 003; pada 409 duplicate: job yang sedang antre/berjalan untuk tag itu" }
+        proposeWith: { $ref: "#/components/schemas/ProposeWith" }
+        requiredScopes:
+          type: array
+          description: "BARU 003; pada 403 insufficient_scope"
+          items: { $ref: "#/components/schemas/Scope" }
+    ProposeWith:
+      type: object
+      description: "BARU 003: permintaan usulan yang harus dibuat sebagai ganti aksi berbahaya (403 approval_required)"
+      required: [method, path, body]
+      properties:
+        method: { type: string, enum: [POST] }
+        path: { type: string }
+        body: { $ref: "#/components/schemas/ProposalCreateRequest" }
+    ProposalAction:
+      type: string
+      enum: [app.create, app.register, app.delete, app.update_sensitive, service_unit.apply, service.stop, webhook_secret.rotate, env.secret_set, env.secret_unset, github.config, telegram.config, manifest.apply_sensitive, outgoing_webhook.config]
+    ProposalCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [action, params, reason]
+      properties:
+        action: { $ref: "#/components/schemas/ProposalAction" }
+        appId: { type: string }
+        params: { type: object, description: "Skema per action (contracts/proposals.md); divalidasi ketat server" }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    Scope:
+      type: string
+      enum: ["apps:read", "logs:read", deploy, "config:write", "secrets:write", dangerous, "audit:read"]
+    TokenKind:
+      type: string
+      enum: [legacy_full, scoped]
+    JobTrigger:
+      type: string
+      description: "Nilai lama diverifikasi dari DB live: webhook, manual_deploy, manual_retry. Baru 003: rollback, config."
+      enum: [webhook, manual_deploy, manual_retry, rollback, config]
+    FailureCode:
+      type: string
+      description: "contracts/failure-codes.md bagian 1"
+      enum:
+        - artifact_not_found
+        - github_auth
+        - download_failed
+        - artifact_too_large
+        - artifact_empty
+        - artifact_invalid_elf
+        - artifact_arch_mismatch
+        - artifact_digest_mismatch
+        - artifact_digest_missing
+        - app_invalid
+        - install_failed
+        - unit_missing
+        - unit_write_failed
+        - restart_failed
+        - health_timeout
+        - health_crashloop
+        - health_url_failed
+        - rollback_failed
+        - rollback_unavailable
+        - rollback_unhealthy
+        - canceled
+        - interrupted
+        - process_crashed
+        - superseded
+        - app_disabled
+        - internal_error
+        - unknown_legacy
+    Phase:
+      type: string
+      description: "internal/progress/progress_protocol.go + soak, config_apply"
+      enum: [queued, downloading, validating, backing_up, installing, restarting, healthcheck, soak, rollback, config_apply, succeeded, failed]
     StatusMessage:
       type: object
       required: [status]

@@ -539,7 +539,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ErrorCode: "session_expired" | "session_revoked" | "unauthorized" | "password_change_required" | "csrf_rejected" | "rate_limited" | "validation_failed" | "invalid_tag" | "invalid_json" | "not_found" | "duplicate" | "queue_full" | "upstream_error" | "artifact_digest_mismatch" | "artifact_arch_mismatch" | "internal_error" | "forbidden" | "unsupported_media_type" | "payload_too_large" | "method_not_allowed";
+        ErrorCode: "session_expired" | "session_revoked" | "unauthorized" | "password_change_required" | "csrf_rejected" | "rate_limited" | "validation_failed" | "invalid_tag" | "invalid_json" | "not_found" | "duplicate" | "queue_full" | "upstream_error" | "artifact_digest_mismatch" | "artifact_arch_mismatch" | "internal_error" | "forbidden" | "unsupported_media_type" | "payload_too_large" | "method_not_allowed" | "approval_required" | "insufficient_scope" | "token_expired" | "idempotency_conflict" | "proposal_not_owner" | "proposal_not_approved" | "proposal_stale" | "proposal_already_executed" | "proposal_expired" | "reauth_required" | "rollback_target_invalid" | "staging_not_passed" | "manifest_invalid" | "secret_in_manifest" | "unit_missing" | "unit_unmanaged";
         FieldError: {
             field?: string;
             code: string;
@@ -553,7 +553,51 @@ export interface components {
             error: string;
             errors: components["schemas"]["FieldError"][];
             requestId?: string;
+            /** @description BARU 003: boleh diulang tanpa perubahan */
+            retryable?: boolean;
+            /** @description BARU 003; teks statis */
+            hint?: string;
+            /** @description BARU 003; pada 409 duplicate: job yang sedang antre/berjalan untuk tag itu */
+            activeJobId?: string;
+            proposeWith?: components["schemas"]["ProposeWith"];
+            /** @description BARU 003; pada 403 insufficient_scope */
+            requiredScopes?: components["schemas"]["Scope"][];
         };
+        /** @description BARU 003: permintaan usulan yang harus dibuat sebagai ganti aksi berbahaya (403 approval_required) */
+        ProposeWith: {
+            /** @enum {string} */
+            method: "POST";
+            path: string;
+            body: components["schemas"]["ProposalCreateRequest"];
+        };
+        /** @enum {string} */
+        ProposalAction: "app.create" | "app.register" | "app.delete" | "app.update_sensitive" | "service_unit.apply" | "service.stop" | "webhook_secret.rotate" | "env.secret_set" | "env.secret_unset" | "github.config" | "telegram.config" | "manifest.apply_sensitive" | "outgoing_webhook.config";
+        ProposalCreateRequest: {
+            action: components["schemas"]["ProposalAction"];
+            appId?: string;
+            /** @description Skema per action (contracts/proposals.md); divalidasi ketat server */
+            params: Record<string, never>;
+            reason: string;
+        };
+        /** @enum {string} */
+        Scope: "apps:read" | "logs:read" | "deploy" | "config:write" | "secrets:write" | "dangerous" | "audit:read";
+        /** @enum {string} */
+        TokenKind: "legacy_full" | "scoped";
+        /**
+         * @description Nilai lama diverifikasi dari DB live: webhook, manual_deploy, manual_retry. Baru 003: rollback, config.
+         * @enum {string}
+         */
+        JobTrigger: "webhook" | "manual_deploy" | "manual_retry" | "rollback" | "config";
+        /**
+         * @description contracts/failure-codes.md bagian 1
+         * @enum {string}
+         */
+        FailureCode: "artifact_not_found" | "github_auth" | "download_failed" | "artifact_too_large" | "artifact_empty" | "artifact_invalid_elf" | "artifact_arch_mismatch" | "artifact_digest_mismatch" | "artifact_digest_missing" | "app_invalid" | "install_failed" | "unit_missing" | "unit_write_failed" | "restart_failed" | "health_timeout" | "health_crashloop" | "health_url_failed" | "rollback_failed" | "rollback_unavailable" | "rollback_unhealthy" | "canceled" | "interrupted" | "process_crashed" | "superseded" | "app_disabled" | "internal_error" | "unknown_legacy";
+        /**
+         * @description internal/progress/progress_protocol.go + soak, config_apply
+         * @enum {string}
+         */
+        Phase: "queued" | "downloading" | "validating" | "backing_up" | "installing" | "restarting" | "healthcheck" | "soak" | "rollback" | "config_apply" | "succeeded" | "failed";
         StatusMessage: {
             status: string;
             message?: string;
