@@ -34,6 +34,7 @@ export const enCore: Record<keyof typeof idCore, string> = {
   "nav.telegram": "Telegram",
   "nav.logs": "System logs",
   "nav.account": "Account",
+  "nav.audit": "Audit",
   "shell.greeting": "Hello, {name}",
   "shell.subtitle": "{active} active apps · {running} running",
   "shell.subtitle.one": "{active} active app · {running} running",

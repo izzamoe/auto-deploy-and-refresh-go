@@ -33,6 +33,7 @@ export const idCore = {
   "nav.telegram": "Telegram",
   "nav.logs": "Log sistem",
   "nav.account": "Akun",
+  "nav.audit": "Audit",
   "shell.greeting": "Halo, {name}",
   "shell.subtitle": "{active} aplikasi aktif · {running} berjalan",
   "shell.subtitle.one": "{active} aplikasi aktif · {running} berjalan",

@@ -39,6 +39,19 @@ for (const locale of LOCALES) {
         });
       }
 
+      // 003 T044 (FR-019, NFR-015): the audit page, with at least one row (the app created by the
+      // harness wrote audit rows) so the table itself is scanned.
+      test('/audit/', async ({ page, context }) => {
+        await setPrefs(context, locale, theme);
+        await page.goto(adminURL('/audit/'));
+        await ready(page);
+        await expect(page.getByTestId('audit-page')).toBeVisible();
+        await expect(page.getByTestId('audit-table').or(page.getByTestId('audit-empty'))).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(theme === 'dark');
+        expect(await page.evaluate(() => document.documentElement.lang)).toBe(locale);
+        await scan(page, `${locale}/${theme} /audit/`);
+      });
+
       test('/apps/edit/?id=<id>', async ({ page, context, request }) => {
         const app = await firstApp(request);
         await setPrefs(context, locale, theme);

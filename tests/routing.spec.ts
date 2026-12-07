@@ -36,6 +36,22 @@ test.describe('direct load and reload of every route', () => {
     });
   }
 
+  // 003 T044: the audit page is a route of the static export like the others.
+  test('/audit/: opens, reloads, 0 responses >= 400', async ({ page }) => {
+    const bad = collectErrors(page);
+    const seen = watchBasicAuth(page);
+    await page.goto(adminURL('/audit/'));
+    await ready(page);
+    await expect(page.getByTestId('audit-page')).toBeVisible();
+    await page.reload();
+    await ready(page);
+    await expect(page.getByTestId('audit-page')).toBeVisible();
+    await expect(page).toHaveURL(adminURL('/audit/'));
+    expect(bad).toEqual([]);
+    expect(seen.dialogs).toEqual([]);
+    expect(seen.challenges).toEqual([]);
+  });
+
   test('/apps/edit/?id=<id>: a deep link with a query reloads', async ({ page, request }) => {
     const app = await firstApp(request);
     const bad = collectErrors(page);

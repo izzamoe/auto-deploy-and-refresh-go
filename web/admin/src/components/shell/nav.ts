@@ -1,5 +1,5 @@
 // Sections of the admin (sidebar, bottom bar and the "More" dialog share them).
-import { GitBranch, History, LayoutGrid, Rocket, ScrollText, Send, UserCog } from "lucide-react";
+import { GitBranch, History, LayoutGrid, Rocket, ScrollText, Send, ShieldCheck, UserCog } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { MessageKey } from "@/i18n";
 
@@ -21,6 +21,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/settings/telegram/", label: "nav.telegram", icon: Send, match: (p) => p.startsWith("/settings/telegram") },
   { href: "/logs/", label: "nav.logs", icon: ScrollText, match: (p) => p.startsWith("/logs"), primary: true },
   { href: "/account/", label: "nav.account", icon: UserCog, match: (p) => p.startsWith("/account") },
+  // 003 T044 (FR-019): the persistent audit; appended so the other items keep their order.
+  { href: "/audit/", label: "nav.audit", icon: ShieldCheck, match: (p) => p.startsWith("/audit") },
 ];
 
 /** A row of the "More" dialog. */

@@ -80,6 +80,7 @@ describe("AppShell structure", () => {
       ["Telegram", "/settings/telegram"],
       ["Log sistem", "/logs"],
       ["Akun", "/account"],
+      ["Audit", "/audit"], // 003 T044 (HANDOFF §6c.2): appended, the others keep their order
     ]);
     const current = within(nav_).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page");
     expect(current.map((a) => a.getAttribute("aria-label"))).toEqual(["Aplikasi"]);
