@@ -26,6 +26,9 @@ type AdmissionResult struct {
 	App     *store.App
 	Tag     string
 	Error   error
+	// JobID (003 FR-023): the new job for OutcomeQueued, the job already pending or
+	// running for OutcomeDuplicate.
+	JobID string
 }
 
 type AdmissionService struct {
@@ -52,15 +55,12 @@ func (s *AdmissionService) Admit(bearerToken, tag string) AdmissionResult {
 		return AdmissionResult{Outcome: OutcomeBadRequest, App: app}
 	}
 
-	dup, err := s.queue.IsDuplicate(app.ID, tag)
+	jobID, err := s.queue.EnqueueWithID(app.ID, tag)
 	if err != nil {
-		return AdmissionResult{Outcome: OutcomeError, App: app, Tag: tag, Error: err}
-	}
-	if dup {
-		return AdmissionResult{Outcome: OutcomeDuplicate, App: app, Tag: tag}
-	}
-
-	if err := s.queue.Enqueue(app.ID, tag); err != nil {
+		var dup *store.DuplicateError
+		if errors.As(err, &dup) {
+			return AdmissionResult{Outcome: OutcomeDuplicate, App: app, Tag: tag, JobID: dup.ActiveJobID}
+		}
 		if errors.Is(err, store.ErrDuplicate) {
 			return AdmissionResult{Outcome: OutcomeDuplicate, App: app, Tag: tag}
 		}
@@ -73,7 +73,7 @@ func (s *AdmissionService) Admit(bearerToken, tag string) AdmissionResult {
 		return AdmissionResult{Outcome: OutcomeError, App: app, Tag: tag, Error: err}
 	}
 
-	return AdmissionResult{Outcome: OutcomeQueued, App: app, Tag: tag}
+	return AdmissionResult{Outcome: OutcomeQueued, App: app, Tag: tag, JobID: jobID}
 }
 
 func (s *AdmissionService) resolveApp(bearerToken string) (*store.App, error) {

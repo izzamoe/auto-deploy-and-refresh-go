@@ -816,7 +816,8 @@ func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.Reque
 		return
 	}
 
-	if err := h.queue.EnqueueManual(id, body.Tag); err != nil {
+	jobID, err := h.queue.EnqueueManualWithID(id, body.Tag)
+	if err != nil {
 		if errors.Is(err, store.ErrInvalidTag) {
 			// B15: a malformed tag is the caller's mistake (400 invalid_tag), never a 500,
 			// and the validation detail is not echoed back.
@@ -836,6 +837,7 @@ func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.Reque
 		return
 	}
 
+	_ = jobID // the 202 body carries it from T052 on
 	auth.AuditRequest(c, auth.EventDeployManual, "", "appId", c.Param("id"), "tag", body.Tag)
 	c.JSON(consts.StatusAccepted, map[string]string{"status": "queued", "tag": body.Tag})
 }

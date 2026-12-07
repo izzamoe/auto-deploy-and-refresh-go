@@ -398,31 +398,71 @@ func (q *DeployQueue) Close() error {
 }
 
 func (q *DeployQueue) Enqueue(appID, tag string) error {
-	return q.enqueue(appID, tag, "webhook")
+	_, err := q.enqueue(appID, tag, "webhook")
+	return sentinelDuplicate(err)
 }
 
 func (q *DeployQueue) EnqueueManual(appID, tag string) error {
+	_, err := q.enqueue(appID, tag, "manual_deploy")
+	return sentinelDuplicate(err)
+}
+
+// EnqueueWithID is Enqueue (trigger webhook) returning the new job's id; a duplicate is a
+// *DuplicateError naming the job already pending or running (003 FR-023, R-A1).
+func (q *DeployQueue) EnqueueWithID(appID, tag string) (string, error) {
+	return q.enqueue(appID, tag, "webhook")
+}
+
+// EnqueueManualWithID is EnqueueManual returning the job id (or a *DuplicateError).
+func (q *DeployQueue) EnqueueManualWithID(appID, tag string) (string, error) {
 	return q.enqueue(appID, tag, "manual_deploy")
+}
+
+// DuplicateError is ErrDuplicate with the id of the active job of the same tag
+// (errors.Is(err, ErrDuplicate) holds).
+type DuplicateError struct{ ActiveJobID string }
+
+func (e *DuplicateError) Error() string        { return ErrDuplicate.Error() }
+func (e *DuplicateError) Is(target error) bool { return target == ErrDuplicate }
+
+// sentinelDuplicate keeps the v1 API returning the ErrDuplicate sentinel itself.
+func sentinelDuplicate(err error) error {
+	if errors.Is(err, ErrDuplicate) {
+		return ErrDuplicate
+	}
+	return err
+}
+
+// duplicateOf builds the *DuplicateError of (appID, tag) with its active job, if any.
+func (q *DeployQueue) duplicateOf(appID, tag string) error {
+	var id string
+	err := q.db.QueryRow(
+		`SELECT id FROM deploy_jobs WHERE app_id = ? AND tag = ? AND status IN ('pending', 'in_progress', 'cancel_requested') ORDER BY seq DESC LIMIT 1`,
+		appID, tag).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("deploy_queue: active job of duplicate: %w", err)
+	}
+	return &DuplicateError{ActiveJobID: id}
 }
 
 // enqueue inserts a pending job. The per-app quota is part of the INSERT itself (one
 // statement, atomic in SQLite): a count-then-insert in two statements let concurrent
 // callers all pass the count (B24, FR-049).
-func (q *DeployQueue) enqueue(appID, tag, trigger string) error {
+func (q *DeployQueue) enqueue(appID, tag, trigger string) (string, error) {
 	if err := validateTag(tag); err != nil {
-		return err
+		return "", err
 	}
 	dup, err := q.IsDuplicate(appID, tag)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if dup {
-		return ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 
 	jobID, err := generateJobID()
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	res, err := q.db.Exec(
@@ -435,21 +475,21 @@ func (q *DeployQueue) enqueue(appID, tag, trigger string) error {
 	// The partial UNIQUE index is the backstop for the check-then-insert race:
 	// a concurrent Enqueue that also passed IsDuplicate loses here.
 	if isUniqueViolation(err) {
-		return ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
-		return rowsErr
+		return "", rowsErr
 	} else if n == 0 {
-		return ErrQueueFull
+		return "", ErrQueueFull
 	}
 	// The observer hears about the pending job before the coordinator is woken, so the
 	// pending event precedes the in_progress one.
 	q.notify(JobTransition{Kind: JobEnqueued, JobID: jobID, AppID: appID, Tag: tag, Trigger: trigger, Status: "pending"})
 	q.enqueued()
-	return nil
+	return jobID, nil
 }
 
 func (q *DeployQueue) DequeueNext(appID string) (id, tag string, err error) {
@@ -808,7 +848,7 @@ func (q *DeployQueue) CreateRetryJob(originalJobID, appID, tag string) (string, 
 		return "", err
 	}
 	if dup {
-		return "", ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 
 	jobID, err := generateJobID()
@@ -816,16 +856,25 @@ func (q *DeployQueue) CreateRetryJob(originalJobID, appID, tag string) (string, 
 		return "", err
 	}
 
-	_, err = q.db.Exec(
-		`INSERT INTO deploy_jobs (id, seq, app_id, tag, status, trigger_type, retry_of_job_id) VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM deploy_jobs), ?, ?, 'pending', 'manual_retry', ?)`,
-		jobID, appID, tag, originalJobID,
+	// 003 FR-063 (NC-21): the per-app pending quota applies to a retry as to any enqueue,
+	// in the same single statement.
+	res, err := q.db.Exec(
+		`INSERT INTO deploy_jobs (id, seq, app_id, tag, status, trigger_type, retry_of_job_id)
+		 SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM deploy_jobs), ?, ?, 'pending', 'manual_retry', ?
+		 WHERE (SELECT COUNT(*) FROM deploy_jobs WHERE app_id = ? AND status = 'pending') < ?`,
+		jobID, appID, tag, originalJobID, appID, q.maxPending,
 	)
 	q.InvalidateActiveJobsCache()
 	if isUniqueViolation(err) {
-		return "", ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 	if err != nil {
 		return "", fmt.Errorf("create retry job: insert: %w", err)
+	}
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return "", rowsErr
+	} else if n == 0 {
+		return "", ErrQueueFull
 	}
 	q.notify(JobTransition{Kind: JobEnqueued, JobID: jobID, AppID: appID, Tag: tag, Trigger: "manual_retry", Status: "pending"})
 	q.enqueued()
