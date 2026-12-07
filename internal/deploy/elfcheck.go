@@ -35,9 +35,9 @@ func (e *ArtifactError) Error() string { return e.Code + ": " + e.Msg }
 
 // ArtifactDigester is implemented by an ArtifactResolver that can also report the
 // release asset's published digest ("sha256:<hex>"); an empty digest means the release
-// did not publish one.
+// did not publish one (always the case for GitLab, which publishes no asset digest).
 type ArtifactDigester interface {
-	ArtifactDigest(ctx context.Context, repo, tag, artifact string) (string, error)
+	ArtifactDigest(ctx context.Context, provider, repo, tag, artifact string) (string, error)
 }
 
 var machineByGOARCH = map[string]elf.Machine{
@@ -115,7 +115,7 @@ func verifyArtifact(ctx context.Context, app *store.App, resolver ArtifactResolv
 	expected := ""
 	var lookupErr error
 	if d, ok := resolver.(ArtifactDigester); ok {
-		expected, lookupErr = d.ArtifactDigest(ctx, app.GithubRepo, tag, app.ArtifactName)
+		expected, lookupErr = d.ArtifactDigest(ctx, store.NormalizeProvider(app.Provider), app.GithubRepo, tag, app.ArtifactName)
 	}
 	want, usable := parseSHA256Digest(expected)
 	if !usable {

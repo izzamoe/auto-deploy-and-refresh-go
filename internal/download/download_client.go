@@ -83,9 +83,9 @@ func normalizeDNSServer(dnsServer string) string {
 // checkRedirect is the redirect policy of every download (FR-031):
 //   - at most maxRedirects hops;
 //   - never follow an https -> http downgrade;
-//   - Authorization (and other credentials) are sent only to the host AND scheme
-//     the request started on, so a token for the GitHub API never reaches the
-//     signed-storage host GitHub redirects asset downloads to.
+//   - Authorization, PRIVATE-TOKEN (GitLab) and other credentials are sent only to
+//     the host AND scheme the request started on, so a token for the GitHub or
+//     GitLab API never reaches the signed-storage host a download redirects to.
 //
 // Relative Location headers are resolved by net/http before this runs.
 func checkRedirect(req *http.Request, via []*http.Request) error {
@@ -101,6 +101,9 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 		req.Header.Del("Authorization")
 		req.Header.Del("Proxy-Authorization")
 		req.Header.Del("Cookie")
+		// GitLab authenticates with PRIVATE-TOKEN, a custom header net/http would
+		// otherwise forward to any host (e.g. the object storage a package redirects to).
+		req.Header.Del("Private-Token")
 	}
 	return nil
 }

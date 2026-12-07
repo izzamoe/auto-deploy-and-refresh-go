@@ -69,7 +69,7 @@ export function createAppliers(client: QueryClient): Appliers {
         if (!own) invalidateActive(queryKeys.stats, STATS_DEBOUNCE_MS);
         return;
       case "settings.changed":
-        if (!own) invalidateActive(frame.section === "github" ? queryKeys.github : queryKeys.telegram);
+        if (!own) invalidateActive(frame.section === "github" ? queryKeys.github : frame.section === "gitlab" ? queryKeys.gitlab : queryKeys.telegram);
         return;
       case "account.changed":
         if (own) return;

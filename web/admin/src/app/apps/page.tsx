@@ -41,7 +41,7 @@ function AppsRoute() {
     }
   });
   const needle = q.toLowerCase();
-  const shown = needle ? all.filter((a) => [a.name, a.serviceName, a.githubRepo].some((v) => v.toLowerCase().includes(needle))) : all;
+  const shown = needle ? all.filter((a) => [a.name, a.serviceName, a.githubRepo, a.provider ?? ""].some((v) => v.toLowerCase().includes(needle))) : all;
   const onMessage = (kind: "success" | "error", text: string) => (kind === "success" ? success(text) : error(text));
 
   return (

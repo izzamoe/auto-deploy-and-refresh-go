@@ -45,7 +45,7 @@ export const enDashboard: Record<keyof typeof idDashboard, string> = {
   "dashboard.account.session": "Session valid until {time}",
   "dashboard.account.manage": "Manage account",
   "dashboard.addApp.title": "Add an app",
-  "dashboard.addApp.body": "Set up automatic deploys for a new GitHub repository.",
+  "dashboard.addApp.body": "Set up automatic deploys for a new GitHub or GitLab repository.",
   "dashboard.addApp.action": "Add app",
   "dashboard.recent.title": "Latest deploys",
   "dashboard.recent.empty": "No deploys yet.",

@@ -41,7 +41,7 @@ export const enApps: Record<keyof typeof idApps, string> = {
   "apps.deployDialog.select": "Select a release tag",
   "apps.deployDialog.loading": "Loading releases…",
   "apps.deployDialog.manual": "Tag (e.g. v1.2.3)",
-  "apps.deployDialog.manualHint": "The release list is unavailable; type the tag by hand.",
+  "apps.deployDialog.manualHint": "The {provider} release list is unavailable; type the tag by hand.",
   "apps.deployDialog.submit": "Deploy",
   "apps.deployDialog.queued": "Deploy {tag} queued.",
   "apps.service.label": "Service",

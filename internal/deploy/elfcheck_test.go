@@ -42,10 +42,10 @@ func foreignMachine() elf.Machine {
 // digestResolver is an ArtifactResolver that also publishes the asset digest.
 type digestResolver struct{ digest string }
 
-func (digestResolver) ArtifactDownload(context.Context, string, string, string) (string, map[string]string, error) {
+func (digestResolver) ArtifactDownload(context.Context, string, string, string, string) (string, map[string]string, error) {
 	return "https://example.invalid/artifact", nil, nil
 }
-func (d digestResolver) ArtifactDigest(context.Context, string, string, string) (string, error) {
+func (d digestResolver) ArtifactDigest(context.Context, string, string, string, string) (string, error) {
 	return d.digest, nil
 }
 

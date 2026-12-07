@@ -58,7 +58,7 @@ func newReleasesCacheEnv(t *testing.T) (*ReleasesHandler, *store.AppStore, *stor
 		t.Fatal(err)
 	}
 	lister := &expiringLister{}
-	h := NewReleasesHandler(apps, lister)
+	h := NewReleasesHandler(apps, lister, nil)
 	h.SetDeployQueue(q)
 	srv := server.New(server.WithHostPorts("127.0.0.1:0"), server.WithDisablePrintRoute(true))
 	RegisterReleasesRoutesHertz(srv, h, func(ctx context.Context, c *app.RequestContext) { c.Next(ctx) })
@@ -124,7 +124,7 @@ func TestReleasesCache_ListerWithoutCacheIsUnaffected(t *testing.T) {
 	if err := q.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	h := NewReleasesHandler(apps, &contractReleaseLister{})
+	h := NewReleasesHandler(apps, &contractReleaseLister{}, nil)
 	h.SetDeployQueue(q)
 	app, err := apps.Create("plain", "plain-secret", "/opt/plain/bin", "plain.service", "owner/plain", "plain-linux")
 	if err != nil {
@@ -133,5 +133,5 @@ func TestReleasesCache_ListerWithoutCacheIsUnaffected(t *testing.T) {
 	if err := q.Enqueue(app.ID, "v1.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	h.expireIfNewJob(app.ID, "owner", "plain") // a lister without ExpireReleases: no-op, no panic
+	h.expireIfNewJob(app.ID, nil) // a lister without ExpireReleases: no-op, no panic
 }

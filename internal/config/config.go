@@ -20,6 +20,13 @@ type ServiceConfig struct {
 	CookieSecure bool
 	// GitHubToken authenticates GitHub Releases API calls. Optional; empty means unauthenticated requests (subject to GitHub's lower rate limit).
 	GitHubToken string
+	// GitLabToken (GITLAB_TOKEN) authenticates GitLab Releases API calls and asset
+	// downloads (PRIVATE-TOKEN, read_api scope) for apps whose provider is gitlab.
+	// Optional: public projects need none. A token saved in the admin UI wins.
+	GitLabToken string
+	// GitLabBaseURL (GITLAB_BASE_URL) is the GitLab instance, https://gitlab.com by
+	// default; set it for a self-managed GitLab. A base URL saved in the admin UI wins.
+	GitLabBaseURL string
 	// SelfServiceName is the systemd unit name of auto-deploy itself, used by the
 	// admin "Application Logs" view to read this service's own journal for
 	// diagnosis. Override via SELF_SERVICE_NAME when the unit is named differently.
@@ -100,6 +107,8 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		DownloadDNS:       envOrDefault("DOWNLOAD_DNS", "1.1.1.1"),
 		CookieSecure:      cookieSecure,
 		GitHubToken:       envOrDefault("GITHUB_TOKEN", ""),
+		GitLabToken:       envOrDefault("GITLAB_TOKEN", ""),
+		GitLabBaseURL:     envOrDefault("GITLAB_BASE_URL", "https://gitlab.com"),
 		SelfServiceName:   envOrDefault("SELF_SERVICE_NAME", "auto-deploy.service"),
 		SessionKeyPath:    envOrDefault("SESSION_KEY_PATH", filepath.Join(filepath.Dir(queueDBPath), "session.key")),
 		TrustedProxyCIDRs: trusted,

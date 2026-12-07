@@ -56,7 +56,7 @@ func TestListAppReleasesHertzFiltersToMatchingArtifact(t *testing.T) {
 		{TagName: "v0.9.0", Assets: []string{"other-artifact"}},
 		{TagName: "v0.8.0", Assets: []string{"app-linux-amd64"}},
 	}}
-	handler := NewReleasesHandler(appStore, lister)
+	handler := NewReleasesHandler(appStore, lister, nil)
 	engine := newTestReleasesEngine(t, handler)
 
 	w := ut.PerformRequest(engine, "GET", "/admin/api/v1/apps/"+createdApp.ID+"/releases", nil)
@@ -75,7 +75,7 @@ func TestListAppReleasesHertzFiltersToMatchingArtifact(t *testing.T) {
 func TestListAppReleasesHertzAppNotFound(t *testing.T) {
 	t.Parallel()
 	appStore := newTestAppStore(t)
-	handler := NewReleasesHandler(appStore, &fakeReleaseLister{})
+	handler := NewReleasesHandler(appStore, &fakeReleaseLister{}, nil)
 	engine := newTestReleasesEngine(t, handler)
 
 	w := ut.PerformRequest(engine, "GET", "/admin/api/v1/apps/does-not-exist/releases", nil)
@@ -95,7 +95,7 @@ func TestListAppReleasesHertzGitHubErrorReturns502WithoutLeakingDetails(t *testi
 	}
 
 	lister := &fakeReleaseLister{err: errors.New("github: releases request failed: token ghp_super_secret_value rejected")}
-	handler := NewReleasesHandler(appStore, lister)
+	handler := NewReleasesHandler(appStore, lister, nil)
 	engine := newTestReleasesEngine(t, handler)
 
 	w := ut.PerformRequest(engine, "GET", "/admin/api/v1/apps/"+createdApp.ID+"/releases", nil)
@@ -121,7 +121,7 @@ func TestListAppReleasesHertzSurfacesGitHubStatusHint(t *testing.T) {
 	// A private repo the token cannot see returns 404 from GitHub; the handler
 	// must surface that so the operator knows to widen the token's scope.
 	lister := &fakeReleaseLister{err: &github.StatusError{StatusCode: 404, Op: "list releases for owner/private-repo"}}
-	handler := NewReleasesHandler(appStore, lister)
+	handler := NewReleasesHandler(appStore, lister, nil)
 	engine := newTestReleasesEngine(t, handler)
 
 	w := ut.PerformRequest(engine, "GET", "/admin/api/v1/apps/"+createdApp.ID+"/releases", nil)
@@ -147,7 +147,7 @@ func TestListAppReleasesHertzNoMatchingReleasesReturnsEmptyArray(t *testing.T) {
 	lister := &fakeReleaseLister{releases: []github.Release{
 		{TagName: "v1.0.0", Assets: []string{"other-asset"}},
 	}}
-	handler := NewReleasesHandler(appStore, lister)
+	handler := NewReleasesHandler(appStore, lister, nil)
 	engine := newTestReleasesEngine(t, handler)
 
 	w := ut.PerformRequest(engine, "GET", "/admin/api/v1/apps/"+createdApp.ID+"/releases", nil)

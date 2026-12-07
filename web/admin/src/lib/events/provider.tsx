@@ -49,7 +49,7 @@ export const TOPIC_QUERY_KEYS: Partial<Record<Topic, readonly (readonly unknown[
   jobs: [["history"], ["apps"]],
   apps: [["apps"], ["app-env"], ["app-args"]],
   stats: [["stats"]],
-  settings: [["github"], ["telegram"]],
+  settings: [["github"], ["gitlab"], ["telegram"]],
   account: [["tokens"]],
 };
 
@@ -79,7 +79,11 @@ function resyncTopicNow(client: QueryClient, store: EventStore, topic: Topic, ct
     case "stats":
       return client.invalidateQueries({ queryKey: ["stats"], refetchType: "active" });
     case "settings":
-      return Promise.all([client.invalidateQueries({ queryKey: ["github"], refetchType: "active" }), client.invalidateQueries({ queryKey: ["telegram"], refetchType: "active" })]);
+      return Promise.all([
+        client.invalidateQueries({ queryKey: ["github"], refetchType: "active" }),
+        client.invalidateQueries({ queryKey: ["gitlab"], refetchType: "active" }),
+        client.invalidateQueries({ queryKey: ["telegram"], refetchType: "active" }),
+      ]);
     case "account":
       // K-1 (subscription.md §4): a server restart (epoch) does not change the profile; only tokens.
       if (ctx.reason === "epoch") return client.invalidateQueries({ queryKey: ["tokens"], refetchType: "active" });

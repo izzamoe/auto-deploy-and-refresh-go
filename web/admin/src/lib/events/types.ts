@@ -175,7 +175,7 @@ export interface StatsChangedFrame extends EventMeta {
 }
 export interface SettingsChangedFrame extends EventMeta {
   kind: "settings.changed";
-  section: "github" | "telegram";
+  section: "github" | "gitlab" | "telegram";
 }
 export interface AccountChangedFrame extends EventMeta {
   kind: "account.changed";
@@ -410,7 +410,7 @@ export function parseFrame(raw: unknown, now: number = Date.now()): Frame | null
       return { ...meta, kind: "stats.changed", reasons: Array.isArray(payload.reasons) ? payload.reasons.filter((r): r is string => typeof r === "string") : [] };
     case "settings.changed": {
       const section = payload.section;
-      return section === "github" || section === "telegram" ? { ...meta, kind: "settings.changed", section } : null;
+      return section === "github" || section === "gitlab" || section === "telegram" ? { ...meta, kind: "settings.changed", section } : null;
     }
     case "account.changed": {
       const section = payload.section;

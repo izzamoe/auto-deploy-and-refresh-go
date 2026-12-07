@@ -4,6 +4,7 @@ import "@/i18n/id/form";
 import { CopyableSnippet } from "@/components/common/CopyableSnippet";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
+import type { Provider } from "@/lib/providers";
 
 function curlSnippet(origin: string, secret: string): string {
   return `curl -s -w '\\n%{http_code}' -X POST ${origin}/webhook -H "Authorization: Bearer ${secret}" -H "Content-Type: application/json" -d '{"tag":"v1.0.0"}'`;
@@ -28,10 +29,36 @@ function actionsSnippet(origin: string): string {
   ].join("\n");
 }
 
+// 003: GitLab CI has no "release published" trigger; the job runs at the end of the tag
+// pipeline (stage .post), after the job that creates the release and uploads its assets.
+function gitlabCiSnippet(origin: string): string {
+  return [
+    "deploy-webhook:",
+    "  stage: .post",
+    "  image:",
+    "    name: curlimages/curl:latest",
+    '    entrypoint: [""]',
+    "  rules:",
+    "    - if: $CI_COMMIT_TAG",
+    "  script:",
+    "    - >",
+    `      curl -s -w '\\n%{http_code}' -X POST ${origin}/webhook`,
+    '      -H "Authorization: Bearer $DEPLOY_WEBHOOK_SECRET"',
+    '      -H "Content-Type: application/json"',
+    '      -d "{\\"tag\\":\\"$CI_COMMIT_TAG\\"}"',
+  ].join("\n");
+}
+
+/** The CI snippet of the app's release provider: label key + code. */
+function ciSnippet(provider: Provider, origin: string) {
+  return provider === "gitlab" ? { label: "form.snippet.gitlabCi" as const, code: gitlabCiSnippet(origin) } : { label: "form.snippet.gha" as const, code: actionsSnippet(origin) };
+}
+
 /** Shown ONCE after creating an app: the secret returned by the server (FR-076) + snippets. */
-export function WebhookSnippet({ appName, secret, onDismiss }: { appName: string; secret: string; onDismiss: () => void }) {
+export function WebhookSnippet({ appName, secret, provider = "github", onDismiss }: { appName: string; secret: string; provider?: Provider; onDismiss: () => void }) {
   const { t } = useI18n();
   const origin = window.location.origin;
+  const ci = ciSnippet(provider, origin);
   return (
     <section data-testid="webhook-snippet" aria-labelledby="secret-title" className="space-y-5 rounded-card bg-card p-6 shadow-card">
       <div>
@@ -45,7 +72,7 @@ export function WebhookSnippet({ appName, secret, onDismiss }: { appName: string
       </p>
       <CopyableSnippet label={t("form.secret.value")} code={secret} testId="webhook-secret-value" />
       <CopyableSnippet label={t("form.snippet.curl")} code={curlSnippet(origin, secret)} testId="webhook-curl-snippet" />
-      <CopyableSnippet label={t("form.snippet.gha")} code={actionsSnippet(origin)} testId="webhook-gha-snippet" />
+      <CopyableSnippet label={t(ci.label)} code={ci.code} testId="webhook-gha-snippet" />
       <div className="flex justify-end">
         <Button type="button" onClick={onDismiss}>
           {t("form.secret.done")}
@@ -56,9 +83,10 @@ export function WebhookSnippet({ appName, secret, onDismiss }: { appName: string
 }
 
 /** Non-dismissable reference on the edit form (the stored secret is hashed: placeholder). */
-export function WebhookReference({ appName, secret }: { appName: string; secret: string }) {
+export function WebhookReference({ appName, secret, provider = "github" }: { appName: string; secret: string; provider?: Provider }) {
   const { t } = useI18n();
   const origin = window.location.origin;
+  const ci = ciSnippet(provider, origin);
   const effective = secret.trim() === "" ? t("form.snippet.placeholder") : secret;
   return (
     <section data-testid="webhook-reference" aria-labelledby="ref-title" className="space-y-5 rounded-card bg-card p-6 shadow-card">
@@ -69,7 +97,7 @@ export function WebhookReference({ appName, secret }: { appName: string; secret:
         <p className="text-sm text-muted-foreground">{t("form.snippet.refDesc")}</p>
       </div>
       <CopyableSnippet label={t("form.snippet.trigger")} code={curlSnippet(origin, effective)} testId="webhook-ref-curl-snippet" />
-      <CopyableSnippet label={t("form.snippet.gha")} code={actionsSnippet(origin)} testId="webhook-ref-gha-snippet" />
+      <CopyableSnippet label={t(ci.label)} code={ci.code} testId="webhook-ref-gha-snippet" />
     </section>
   );
 }

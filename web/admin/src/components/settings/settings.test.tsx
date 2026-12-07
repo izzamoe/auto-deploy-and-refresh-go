@@ -7,6 +7,7 @@ import { FakeWebSocket, Providers, SESSION, ackSubs, errorBody, goLive, installF
 import type { Handler } from "@/components/shell/testUtils";
 import { resetAuthStateForTests } from "@/lib/api/client";
 import { GitHubSettings } from "./GitHubSettings";
+import { GitLabSettings } from "./GitLabSettings";
 import { TelegramSettings } from "./TelegramSettings";
 
 vi.mock("next/navigation", () => ({
@@ -169,6 +170,103 @@ describe("GitHub settings (B27, FR-029)", () => {
   });
 });
 
+describe("GitLab settings (003)", () => {
+  const gl = (over: object = {}) => ({ baseUrl: "https://gitlab.com", tokenSet: true, tokenSource: "database", ...over });
+  const G = `${U}/settings/gitlab`;
+
+  it("shows the base URL in its input, whether a token is set and its source; the token input starts empty", async () => {
+    installFetch(base({ [`GET ${G}`]: () => ({ status: 200, body: gl({ tokenSource: "environment" }) }) }));
+    mount(<GitLabSettings />);
+    expect(await screen.findByText("Token tersimpan.")).toBeInTheDocument();
+    expect(screen.getByTestId("gitlab-status")).toHaveTextContent("Sumber: variabel lingkungan");
+    expect(screen.getByLabelText("URL GitLab")).toHaveValue("https://gitlab.com");
+    const token = screen.getByLabelText("Token baru");
+    expect(token).toHaveValue("");
+    expect(token).toHaveAttribute("type", "password");
+  });
+
+  it("no token: says so, no source line, remove is disabled", async () => {
+    installFetch(base({ [`GET ${G}`]: () => ({ status: 200, body: gl({ tokenSet: false, tokenSource: "none" }) }) }));
+    mount(<GitLabSettings />);
+    expect(await screen.findByText("Belum ada token tersimpan.")).toBeInTheDocument();
+    expect(screen.getByTestId("gitlab-status")).not.toHaveTextContent("Sumber");
+    expect(screen.getByRole("button", { name: "Hapus token" })).toBeDisabled();
+  });
+
+  it("saving with an empty token sends only the base URL (PUT, CSRF headers); a typed token is sent once and cleared", async () => {
+    let stored = gl({ tokenSet: false, tokenSource: "none" });
+    const headers: Record<string, string>[] = [];
+    const api = installFetch(
+      base({
+        [`GET ${G}`]: () => ({ status: 200, body: stored }),
+        [`PUT ${G}`]: (req) => {
+          headers.push(req.headers as Record<string, string>);
+          const b = JSON.parse(String(req.body)) as { baseUrl?: string; token?: string };
+          stored = gl({ baseUrl: b.baseUrl ?? stored.baseUrl, tokenSet: stored.tokenSet || !!b.token, tokenSource: stored.tokenSet || b.token ? "database" : "none" });
+          return { status: 200, body: { status: "updated", ...stored } };
+        },
+      }),
+    );
+    mount(<GitLabSettings />);
+    await screen.findByText("Belum ada token tersimpan.");
+    fireEvent.change(screen.getByLabelText("URL GitLab"), { target: { value: "https://gitlab.example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan pengaturan" }));
+    expect(await screen.findByText("Pengaturan GitLab disimpan.")).toBeInTheDocument();
+    expect(bodies(api, "PUT", G)).toEqual([{ baseUrl: "https://gitlab.example.com" }]);
+    expect(headers[0]).toMatchObject({ "X-Admin-Request": "true", "Content-Type": "application/json" });
+    expect(headers[0]["X-Admin-Client"]).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Token baru"), { target: { value: "glpat-secret" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan pengaturan" }));
+    await waitFor(() => expect(bodies(api, "PUT", G)).toHaveLength(2));
+    expect(bodies(api, "PUT", G)[1]).toEqual({ baseUrl: "https://gitlab.example.com", token: "glpat-secret" });
+    expect(await screen.findByText("Token tersimpan.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Token baru")).toHaveValue("");
+    expect(screen.getByLabelText("URL GitLab")).toHaveValue("https://gitlab.example.com");
+  });
+
+  it("a base URL that is not http(s) is rejected client-side and nothing is sent", async () => {
+    const api = installFetch(base({ [`GET ${G}`]: () => ({ status: 200, body: gl() }) }));
+    mount(<GitLabSettings />);
+    await screen.findByText("Token tersimpan.");
+    fireEvent.change(screen.getByLabelText("URL GitLab"), { target: { value: "ftp://gitlab.example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan pengaturan" }));
+    expect(await screen.findByText("Isi URL yang diawali http:// atau https://.")).toBeInTheDocument();
+    expect(screen.getByLabelText("URL GitLab")).toHaveAttribute("aria-invalid", "true");
+    expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
+  });
+
+  it("a server 400 is shown localized and the typed values stay", async () => {
+    installFetch(base({ [`GET ${G}`]: () => ({ status: 200, body: gl() }), [`PUT ${G}`]: () => ({ status: 400, body: errorBody("validation_failed") }) }));
+    mount(<GitLabSettings />);
+    await screen.findByText("Token tersimpan.");
+    fireEvent.change(screen.getByLabelText("URL GitLab"), { target: { value: "https://bad.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan pengaturan" }));
+    expect(await screen.findByText("Data tidak valid. Periksa kolom yang ditandai.")).toBeInTheDocument();
+    expect(screen.getByLabelText("URL GitLab")).toHaveValue("https://bad.example");
+  });
+
+  it("remove token asks first, then sends clearToken:true only", async () => {
+    const api = installFetch(base({ [`GET ${G}`]: () => ({ status: 200, body: gl() }), [`PUT ${G}`]: () => ({ status: 200, body: { status: "updated", ...gl({ tokenSet: false, tokenSource: "none" }) } }) }));
+    mount(<GitLabSettings />);
+    await screen.findByText("Token tersimpan.");
+    fireEvent.click(screen.getByRole("button", { name: "Hapus token" }));
+    expect(await screen.findByText("Hapus token GitLab?")).toBeInTheDocument();
+    expect(api.calls.some((c) => c.method === "PUT")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Ya, hapus token" }));
+    expect(await screen.findByText("Token GitLab dihapus.")).toBeInTheDocument();
+    expect(bodies(api, "PUT", G)).toEqual([{ clearToken: true }]);
+    expect(await screen.findByText("Belum ada token tersimpan.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Hapus token" })).toBeDisabled();
+  });
+
+  it("a failed load shows a localized error with retry", async () => {
+    installFetch(base({ [`GET ${G}`]: () => ({ status: 500, body: errorBody("internal_error") }) }));
+    mount(<GitLabSettings />);
+    expect(await screen.findByText("Pengaturan GitLab tidak dapat dimuat.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Coba lagi" })).toBeInTheDocument();
+  });
+});
+
 describe("Telegram settings (B27, FR-029)", () => {
   const tg = (over: object = {}) => ({ config: { appId: 12345, appHash: "************abcd", botToken: "*****wxyz", chatUsername: "@ops", enabled: true, ...over } });
   const routes = (config = tg(), extra: Record<string, Handler> = {}) => base({ [`GET ${U}/telegram`]: () => ({ status: 200, body: config }), ...extra });
@@ -288,6 +386,30 @@ describe("settings changed in another session (002 T058, FR-004, FR-017)", () =>
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(screen.queryByTestId("settings-conflict")).toBeNull();
     expect(screen.getByLabelText("Username chat")).toHaveValue("@mine");
+  });
+
+  it("GitLab: an untouched form follows settings.changed {section: gitlab} with ONE refetch; typing is kept and announced", async () => {
+    let config = { baseUrl: "https://gitlab.com", tokenSet: false, tokenSource: "none" };
+    const api = installFetch(base({ [`GET ${U}/settings/gitlab`]: () => ({ status: 200, body: config }) }));
+    mount(<GitLabSettings />);
+    await screen.findByText("Belum ada token tersimpan.");
+    await act(async () => goLive(FakeWebSocket.instances[0]));
+    expect(FakeWebSocket.instances[0].subscribedTopics()).toContain("settings");
+    config = { baseUrl: "https://gitlab.example.com", tokenSet: true, tokenSource: "database" };
+    await act(async () => FakeWebSocket.instances[0].emit(changed("gitlab", 9)));
+    await waitFor(() => expect(screen.getByLabelText("URL GitLab")).toHaveValue("https://gitlab.example.com"));
+    expect(screen.getByText("Token tersimpan.")).toBeInTheDocument();
+    expect(api.count("GET", `${U}/settings/gitlab`)).toBe(2);
+    expect(screen.queryByTestId("settings-conflict")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Token baru"), { target: { value: "glpat-typing" } });
+    config = { baseUrl: "https://gitlab.other.com", tokenSet: true, tokenSource: "database" };
+    await act(async () => FakeWebSocket.instances[0].emit(changed("gitlab", 10)));
+    const notice = await screen.findByTestId("settings-conflict");
+    expect(screen.getByLabelText("Token baru")).toHaveValue("glpat-typing");
+    expect(screen.getByLabelText("URL GitLab")).toHaveValue("https://gitlab.example.com");
+    fireEvent.click(within(notice).getByRole("button", { name: "Muat ulang" }));
+    expect(screen.getByLabelText("URL GitLab")).toHaveValue("https://gitlab.other.com");
+    expect(screen.getByLabelText("Token baru")).toHaveValue("");
   });
 
   it("GitHub: a token being typed is kept when the token is changed elsewhere; the status follows", async () => {

@@ -165,11 +165,28 @@ func TestContract(t *testing.T) {
 		e.do(contractCall{op: "listAppReleases", method: "GET", path: "/admin/api/v1/apps/" + relID + "/releases", status: 502})
 		e.do(contractCall{op: "listAppReleases", method: "GET", path: "/admin/api/v1/apps/" + relID + "/releases", noCookie: true, status: 401})
 		e.lister.err = nil
+
+		// specs/003: a GitLab app (nested project path) round-trips provider.
+		_, body = e.do(contractCall{op: "createApp", method: "POST", path: "/admin/api/v1/apps", status: 201, body: map[string]any{
+			"name": "gl-app", "binaryPath": "/opt/glrel/app", "serviceName": "glrel.service", "provider": "gitlab",
+			"githubRepo": "group/sub/proj", "artifactName": "gl-linux", "webhookSecret": strings.Repeat("g", 32),
+		}})
+		if got := jsonField(t, body, "app", "provider"); got != "gitlab" {
+			t.Errorf("created GitLab app reports provider %q", got)
+		}
+		e.do(contractCall{op: "createApp", method: "POST", path: "/admin/api/v1/apps", status: 400, invalid: true, body: map[string]any{
+			"name": "bad-provider", "binaryPath": "/opt/bp/app", "serviceName": "bp.service", "provider": "bitbucket",
+			"githubRepo": "o/r", "artifactName": "bp-linux",
+		}})
 	})
 
 	t.Run("settings", func(t *testing.T) {
 		e.do(contractCall{op: "getGitHubConfig", method: "GET", path: "/admin/api/v1/github", status: 200})
 		e.do(contractCall{op: "saveGitHubConfig", method: "POST", path: "/admin/api/v1/github", body: map[string]any{"token": "ghp_exampleexampleexample"}, status: 200})
+		e.do(contractCall{op: "getGitLabConfig", method: "GET", path: "/admin/api/v1/settings/gitlab", status: 200})
+		e.do(contractCall{op: "saveGitLabConfig", method: "PUT", path: "/admin/api/v1/settings/gitlab", body: map[string]any{"baseUrl": "https://gitlab.example.com", "token": "glpat-exampleexample"}, status: 200})
+		e.do(contractCall{op: "saveGitLabConfig", method: "PUT", path: "/admin/api/v1/settings/gitlab", body: map[string]any{"baseUrl": "ftp://nope"}, status: 400})
+		e.do(contractCall{op: "getGitLabConfig", method: "GET", path: "/admin/api/v1/settings/gitlab", noCookie: true, status: 401})
 		e.do(contractCall{op: "getTelegramConfig", method: "GET", path: "/admin/api/v1/telegram", status: 200})
 		e.do(contractCall{op: "saveTelegramConfig", method: "POST", path: "/admin/api/v1/telegram", body: map[string]any{"enabled": false}, status: 200})
 	})

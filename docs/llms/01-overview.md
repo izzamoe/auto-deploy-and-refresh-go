@@ -3,8 +3,9 @@
 > You are most likely an AI agent working in an application repository whose owner deploys through this auto-deploy instance. Your job is to produce a CI/CD pipeline this server will accept — this document states exactly what it requires.
 
 auto-deploy runs on the owner's Linux host and manages their app as a systemd service. It
-does **not** build anything. Your pipeline builds, publishes a GitHub Release, and then
-tells this server which tag to roll out. The server does the rest.
+does **not** build anything. Your pipeline builds, publishes a GitHub Release (or a GitLab
+release, for an app whose provider is `gitlab` — see *GitLab releases*), and then tells this
+server which tag to roll out. The server does the rest.
 
 ```
 your CI:  build → publish GitHub Release → POST /webhook {"tag": "..."}
@@ -22,7 +23,7 @@ values off the app's edit page.
 | Value | Where it comes from | Why you cannot guess it |
 | --- | --- | --- |
 | Artifact name | app config | The release asset filename must match it **byte for byte**. |
-| GitHub repo | app config | Must be the repo the release is published to. |
+| Provider + repo path | app config | `github` with `owner/repo` (default), or `gitlab` with the project path `group[/subgroup]/project`. Must be where the release is published. |
 | Deploy token | app config | Per-application bearer token. |
 | Webhook URL | this server's public URL + `/webhook` | Depends on the deployment. |
 | Tag | your pipeline | Whatever tag you publish the release under. |

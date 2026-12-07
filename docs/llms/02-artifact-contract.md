@@ -13,7 +13,10 @@ The download URL is built by string concatenation:
 https://github.com/{github_repo}/releases/download/{tag}/{artifact_name}
 ```
 
-There is no glob, no prefix match, and no "closest asset" fallback. If the app is
+For an app whose provider is `gitlab` the URL is instead resolved through the GitLab
+Releases API: the release's asset link whose `name` equals the artifact name byte for byte
+(see *GitLab releases*). The same rule applies to both providers:
+there is no glob, no prefix match, and no "closest asset" fallback. If the app is
 configured with artifact name `kas-linux-arm64`, then `kas-linux-arm64-v1.2.3` and
 `kas-linux-arm64.tar.gz` both resolve to a 404.
 
@@ -63,7 +66,8 @@ Assets in a private repo are fetched through the GitHub API with a token that th
 holds — configured by the owner under the admin UI's GitHub page, or via `GITHUB_TOKEN`
 in the server's environment. Nothing is required from your pipeline, but if the repo is
 private and the owner has not configured a token, the download fails with a 404. Tell the
-owner to set it rather than trying to work around it in CI.
+owner to set it rather than trying to work around it in CI. GitLab works the same way with
+the server's GitLab token (admin UI GitLab page, or `GITLAB_TOKEN`).
 
 ## Quick self-check
 

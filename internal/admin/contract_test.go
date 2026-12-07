@@ -147,6 +147,10 @@ func newContractEnv(t *testing.T, cov *contractCoverage) *contractEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	glStore, err := store.NewGitLabConfigStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tgStore, err := store.NewTelegramConfigStore(db)
 	if err != nil {
 		t.Fatal(err)
@@ -178,12 +182,13 @@ func newContractEnv(t *testing.T, cov *contractCoverage) *contractEnv {
 	RegisterAppEnvRoutesHertz(h, NewAppEnvHandler(apps, envStore), mw)
 	RegisterAppArgsRoutesHertz(h, NewAppArgsHandler(apps, argsStore), mw)
 	RegisterGitHubRoutesHertz(h, NewGitHubConfigHandler(ghStore, contractTokenSetter{}, ""), mw)
+	RegisterGitLabRoutesHertz(h, NewGitLabConfigHandler(glStore, contractGitLabClient{}, "", ""), mw)
 	tg := NewTelegramConfigHandler(t.Context(), tgStore, filepath.Join(t.TempDir(), "tg.json"), &fakeNotifierSetter{})
 	tg.newManager = func(telegram.Config) telegramManagerLifecycle { return &fakeTelegramManager{} }
 	RegisterTelegramRoutesHertz(h, tg, mw)
 	RegisterServiceUnitRoutesHertz(h, NewServiceUnitAdminHandler(apps, envStore, argsStore), mw)
 	lister := &contractReleaseLister{}
-	RegisterReleasesRoutesHertz(h, NewReleasesHandler(apps, lister), mw)
+	RegisterReleasesRoutesHertz(h, NewReleasesHandler(apps, lister, nil), mw)
 	RegisterSystemRoutesHertz(h, NewSystemLogsHandler("auto-deploy.service"), mw)
 	RegisterAdminAPIRoutesHertz(h, NewAdminAPIHandler(apps, queue, progress.NewProgressTracker(), cancel.NewCancelService(queue)), mw)
 
@@ -304,6 +309,12 @@ func (e *contractEnv) do(c contractCall) (int, []byte) {
 type contractTokenSetter struct{}
 
 func (contractTokenSetter) SetToken(string) {}
+
+// contractGitLabClient satisfies gitlabClientConfigurer without a live GitLab client.
+type contractGitLabClient struct{}
+
+func (contractGitLabClient) SetToken(string)   {}
+func (contractGitLabClient) SetBaseURL(string) {}
 
 func itoa(n int) string {
 	b, _ := json.Marshal(n)

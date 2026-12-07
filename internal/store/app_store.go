@@ -29,9 +29,27 @@ var ErrInvalidAppInput = errors.New("invalid app input")
 // command-line argument is invalid; nothing was written.
 var ErrInvalidAppConfig = errors.New("invalid app configuration")
 
-// AppInputValidator judges the deployment-critical fields of an app (FR-040). It is
-// injected by main (deploy.ValidateAppInput) because package deploy imports store.
-type AppInputValidator func(binaryPath, serviceName, githubRepo, artifactName string) error
+// AppInputValidator judges the deployment-critical fields of an app (FR-040) and its
+// release provider (specs/003). It is injected by main (deploy.ValidateAppInput)
+// because package deploy imports store. provider is already normalized ("github" or
+// whatever non-empty value the caller supplied); githubRepo is the repo path.
+type AppInputValidator func(provider, binaryPath, serviceName, githubRepo, artifactName string) error
+
+// Release providers an app can be deployed from (specs/003). The value is stored in
+// apps.provider; an empty value is read and written as ProviderGitHub.
+const (
+	ProviderGitHub = "github"
+	ProviderGitLab = "gitlab"
+)
+
+// NormalizeProvider maps the empty provider to ProviderGitHub (the pre-003
+// behaviour) and returns any other value unchanged for the validator to judge.
+func NormalizeProvider(p string) string {
+	if p == "" {
+		return ProviderGitHub
+	}
+	return p
+}
 
 const sqliteConstraintUnique = 2067 // SQLITE_CONSTRAINT_UNIQUE
 
@@ -53,11 +71,17 @@ type App struct {
 	WebhookSecretHash string
 	BinaryPath        string
 	ServiceName       string
-	GithubRepo        string
-	ArtifactName      string
-	Enabled           bool
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
+	// GithubRepo is the provider's repo path (column github_repo, kept for backward
+	// compatibility — no rename, no data migration): "owner/repo" for GitHub, the
+	// project path "group[/subgroup...]/project" for GitLab.
+	GithubRepo   string
+	ArtifactName string
+	// Provider is the release provider the artifact is resolved from: ProviderGitHub
+	// (default, also for every row written before migration v2) or ProviderGitLab.
+	Provider  string
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 	// Per-app deploy settings (FR-042, FR-045, FR-047); the zero values are the
 	// pre-hardening behavior (root, no hardening, no HTTP health URL, digest optional).
 	RunAsUser     string
@@ -121,11 +145,11 @@ func (s *AppStore) SetJobsDeletedHook(hook func()) {
 // SetInputValidator installs the FR-040 backstop used by Create and Update.
 func (s *AppStore) SetInputValidator(v AppInputValidator) { s.inputValidator = v }
 
-func (s *AppStore) checkInput(binaryPath, serviceName, githubRepo, artifactName string) error {
+func (s *AppStore) checkInput(provider, binaryPath, serviceName, githubRepo, artifactName string) error {
 	if s.inputValidator == nil {
 		return nil
 	}
-	if err := s.inputValidator(binaryPath, serviceName, githubRepo, artifactName); err != nil {
+	if err := s.inputValidator(NormalizeProvider(provider), binaryPath, serviceName, githubRepo, artifactName); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidAppInput, err)
 	}
 	return nil
@@ -147,7 +171,7 @@ func (s *AppStore) loadSecretHashCache() (map[string]App, error) {
 		return *m, nil
 	}
 	rows, err := s.db.Query(
-		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest, provider
 		 FROM apps WHERE enabled = 1`,
 	)
 	if err != nil {
@@ -222,6 +246,15 @@ func ensureAppSettingsColumns(db *sql.DB) error {
 			return err
 		}
 	}
+	// apps.provider (migration v2): every query of this store names it.
+	for _, col := range v2Columns {
+		if col.table != "apps" {
+			continue
+		}
+		if err := addColumnIfMissing(tx, col.table, col.column, col.definition); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -249,8 +282,10 @@ func generateID() (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
+// Create inserts a GitHub app (provider "github"); use CreateWithConfig to choose
+// another provider.
 func (s *AppStore) Create(name, secret, binaryPath, serviceName, githubRepo, artifactName string) (*App, error) {
-	if err := s.checkInput(binaryPath, serviceName, githubRepo, artifactName); err != nil {
+	if err := s.checkInput(ProviderGitHub, binaryPath, serviceName, githubRepo, artifactName); err != nil {
 		return nil, err
 	}
 	id, err := generateID()
@@ -261,9 +296,9 @@ func (s *AppStore) Create(name, secret, binaryPath, serviceName, githubRepo, art
 	hash := HashSecret(secret)
 
 	_, err = s.db.Exec(
-		`INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, name, hash, binaryPath, serviceName, githubRepo, artifactName,
+		`INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, provider)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, name, hash, binaryPath, serviceName, githubRepo, artifactName, ProviderGitHub,
 	)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -280,8 +315,10 @@ func (s *AppStore) Create(name, secret, binaryPath, serviceName, githubRepo, art
 type CreateAppInput struct {
 	Name, Secret                                      string
 	BinaryPath, ServiceName, GithubRepo, ArtifactName string
-	EnvVars                                           []EnvVar
-	Args                                              []string
+	// Provider is the release provider; "" = ProviderGitHub.
+	Provider string
+	EnvVars  []EnvVar
+	Args     []string
 	// Settings is written with the row; nil keeps the column defaults.
 	Settings *AppSettings
 }
@@ -327,7 +364,8 @@ func boolToInt(b bool) int {
 // (ErrInvalidAppConfig). A duplicate binary path, service name or secret is
 // ErrDuplicateApp.
 func (s *AppStore) CreateWithConfig(in CreateAppInput) (*App, error) {
-	if err := s.checkInput(in.BinaryPath, in.ServiceName, in.GithubRepo, in.ArtifactName); err != nil {
+	provider := NormalizeProvider(in.Provider)
+	if err := s.checkInput(provider, in.BinaryPath, in.ServiceName, in.GithubRepo, in.ArtifactName); err != nil {
 		return nil, err
 	}
 	for _, v := range in.EnvVars {
@@ -363,9 +401,9 @@ func (s *AppStore) CreateWithConfig(in CreateAppInput) (*App, error) {
 	defer func() { _ = tx.Rollback() }() // no-op after Commit
 
 	if _, err := tx.Exec(
-		`INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, in.Name, HashSecret(in.Secret), in.BinaryPath, in.ServiceName, in.GithubRepo, in.ArtifactName,
+		`INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, provider)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		id, in.Name, HashSecret(in.Secret), in.BinaryPath, in.ServiceName, in.GithubRepo, in.ArtifactName, provider,
 	); err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrDuplicateApp
@@ -405,7 +443,7 @@ func (s *AppStore) CreateWithConfig(in CreateAppInput) (*App, error) {
 
 func (s *AppStore) List() ([]App, error) {
 	rows, err := s.db.Query(
-		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest, provider
 		 FROM apps ORDER BY created_at ASC`,
 	)
 	if err != nil {
@@ -426,7 +464,7 @@ func (s *AppStore) List() ([]App, error) {
 
 func (s *AppStore) Get(id string) (*App, error) {
 	row := s.db.QueryRow(
-		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest, provider
 		 FROM apps WHERE id = ?`,
 		id,
 	)
@@ -457,32 +495,63 @@ func (s *AppStore) GetBySecretHash(hash string) (*App, error) {
 	return &app, nil
 }
 
+// Update changes the core fields of an app and keeps its stored provider.
 func (s *AppStore) Update(id, name, binaryPath, serviceName, githubRepo, artifactName string, enabled bool) error {
 	return s.UpdateWithOptionalSecret(id, name, "", binaryPath, serviceName, githubRepo, artifactName, enabled)
 }
 
+// UpdateWithOptionalSecret is Update that also replaces the webhook secret when
+// secret is non-empty. The stored provider is kept (and used to validate the repo
+// path); UpdateApp changes the provider too.
 func (s *AppStore) UpdateWithOptionalSecret(id, name, secret, binaryPath, serviceName, githubRepo, artifactName string, enabled bool) error {
-	if err := s.checkInput(binaryPath, serviceName, githubRepo, artifactName); err != nil {
+	provider := ProviderGitHub
+	if s.inputValidator != nil {
+		var stored string
+		err := s.db.QueryRow(`SELECT provider FROM apps WHERE id = ?`, id).Scan(&stored)
+		switch {
+		case err == nil:
+			provider = NormalizeProvider(stored)
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("app_store: app %q not found", id)
+		default:
+			return fmt.Errorf("app_store: read provider: %w", err)
+		}
+	}
+	return s.update(id, AppUpdate{Name: name, Secret: secret, BinaryPath: binaryPath, ServiceName: serviceName, GithubRepo: githubRepo, ArtifactName: artifactName, Enabled: enabled}, provider, false)
+}
+
+// AppUpdate is the full set of core fields UpdateApp writes.
+type AppUpdate struct {
+	Name string
+	// Secret replaces the webhook secret when non-empty.
+	Secret                                            string
+	BinaryPath, ServiceName, GithubRepo, ArtifactName string
+	// Provider is written as given; "" = ProviderGitHub.
+	Provider string
+	Enabled  bool
+}
+
+// UpdateApp changes the core fields of an app including its release provider.
+func (s *AppStore) UpdateApp(id string, u AppUpdate) error {
+	return s.update(id, u, NormalizeProvider(u.Provider), true)
+}
+
+func (s *AppStore) update(id string, u AppUpdate, provider string, writeProvider bool) error {
+	if err := s.checkInput(provider, u.BinaryPath, u.ServiceName, u.GithubRepo, u.ArtifactName); err != nil {
 		return err
 	}
-	enabledInt := 0
-	if enabled {
-		enabledInt = 1
+	set := `name = ?, binary_path = ?, service_name = ?, github_repo = ?, artifact_name = ?, enabled = ?`
+	args := []any{u.Name, u.BinaryPath, u.ServiceName, u.GithubRepo, u.ArtifactName, boolToInt(u.Enabled)}
+	if u.Secret != "" {
+		set += `, webhook_secret_hash = ?`
+		args = append(args, HashSecret(u.Secret))
 	}
-
-	var result sql.Result
-	var err error
-	if secret == "" {
-		result, err = s.db.Exec(
-			`UPDATE apps SET name = ?, binary_path = ?, service_name = ?, github_repo = ?, artifact_name = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			name, binaryPath, serviceName, githubRepo, artifactName, enabledInt, id,
-		)
-	} else {
-		result, err = s.db.Exec(
-			`UPDATE apps SET name = ?, webhook_secret_hash = ?, binary_path = ?, service_name = ?, github_repo = ?, artifact_name = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-			name, HashSecret(secret), binaryPath, serviceName, githubRepo, artifactName, enabledInt, id,
-		)
+	if writeProvider {
+		set += `, provider = ?`
+		args = append(args, provider)
 	}
+	args = append(args, id)
+	result, err := s.db.Exec(`UPDATE apps SET `+set+`, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, args...)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return ErrDuplicateApp
@@ -561,7 +630,7 @@ func (s *AppStore) BootstrapIfEmpty(legacy *config.LegacyBootstrapConfig) (*App,
 	}
 	if count > 0 {
 		row := s.db.QueryRow(
-			`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+			`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest, provider
 			 FROM apps ORDER BY created_at ASC LIMIT 1`,
 		)
 		app, err := scanAppRow(row)
@@ -634,7 +703,7 @@ func (s *AppStore) ListWithLastDeploy() ([]AppWithLastDeploy, error) {
 	rows, err := s.db.Query(`
 		SELECT a.id, a.name, a.webhook_secret_hash, a.binary_path, a.service_name,
 		       a.github_repo, a.artifact_name, a.enabled, a.created_at, a.updated_at,
-		       a.run_as_user, a.hardening, a.health_url, a.require_digest,
+		       a.run_as_user, a.hardening, a.health_url, a.require_digest, a.provider,
 		       j.id, j.tag, j.status, j.download_bytes, j.download_speed_bps, j.created_at
 		FROM apps a
 		LEFT JOIN (
@@ -661,7 +730,7 @@ func (s *AppStore) ListWithLastDeploy() ([]AppWithLastDeploy, error) {
 			&a.ID, &a.Name, &a.WebhookSecretHash, &a.BinaryPath,
 			&a.ServiceName, &a.GithubRepo, &a.ArtifactName,
 			&enabled, &a.CreatedAt, &a.UpdatedAt,
-			&a.RunAsUser, &hardening, &a.HealthURL, &requireDigest,
+			&a.RunAsUser, &hardening, &a.HealthURL, &requireDigest, &a.Provider,
 			&jobID, &tag, &status, &downloadBytes, &downloadSpeed, &deployedAt,
 		); err != nil {
 			return nil, fmt.Errorf("app_store: scan with last deploy: %w", err)
@@ -706,7 +775,7 @@ func scanApp(rows *sql.Rows) (App, error) {
 		&app.ID, &app.Name, &app.WebhookSecretHash, &app.BinaryPath,
 		&app.ServiceName, &app.GithubRepo, &app.ArtifactName,
 		&enabled, &app.CreatedAt, &app.UpdatedAt,
-		&app.RunAsUser, &hardening, &app.HealthURL, &requireDigest,
+		&app.RunAsUser, &hardening, &app.HealthURL, &requireDigest, &app.Provider,
 	); err != nil {
 		return App{}, fmt.Errorf("app_store: scan: %w", err)
 	}
@@ -723,7 +792,7 @@ func scanAppRow(row *sql.Row) (App, error) {
 		&app.ID, &app.Name, &app.WebhookSecretHash, &app.BinaryPath,
 		&app.ServiceName, &app.GithubRepo, &app.ArtifactName,
 		&enabled, &app.CreatedAt, &app.UpdatedAt,
-		&app.RunAsUser, &hardening, &app.HealthURL, &requireDigest,
+		&app.RunAsUser, &hardening, &app.HealthURL, &requireDigest, &app.Provider,
 	); err != nil {
 		return App{}, err
 	}
