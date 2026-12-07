@@ -76,6 +76,16 @@ func (s *AdmissionService) Admit(bearerToken, tag string) AdmissionResult {
 	return AdmissionResult{Outcome: OutcomeQueued, App: app, Tag: tag, JobID: jobID}
 }
 
+// Authenticate reports whether the webhook secret belongs to an enabled app (the webhook
+// handler checks it before parsing the body, 003 NC-32).
+func (s *AdmissionService) Authenticate(secret string) (bool, error) {
+	app, err := s.resolveApp(secret)
+	if err != nil {
+		return false, err
+	}
+	return app != nil, nil
+}
+
 func (s *AdmissionService) resolveApp(bearerToken string) (*store.App, error) {
 	hash := store.HashSecret(bearerToken)
 	return s.store.GetBySecretHash(hash)

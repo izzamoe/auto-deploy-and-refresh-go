@@ -45,6 +45,28 @@ type response struct {
 	Tag    string `json:"tag,omitempty"`
 	Error  string `json:"error,omitempty"`
 	Code   string `json:"code,omitempty"`
+	// 003 FR-023 (additive): the job handle of a queued or duplicate answer.
+	JobID     string `json:"jobId,omitempty"`
+	StatusURL string `json:"statusUrl,omitempty"`
+	WaitURL   string `json:"waitUrl,omitempty"`
+}
+
+// Authenticator is implemented by an Admitter that can check the webhook secret on its own,
+// so the handler authenticates BEFORE parsing the body (003 NC-32): a wrong secret with a
+// broken body is a 401 that counts toward the failure limit, not a 400.
+type Authenticator interface {
+	Authenticate(secret string) (bool, error)
+}
+
+// jobResponse is a queued/duplicate answer with the job handle (when the admitter knows it).
+func jobResponse(status, tag, jobID string) response {
+	r := response{Status: status, Tag: tag}
+	if jobID != "" {
+		r.JobID = jobID
+		r.StatusURL = "/deploy/v1/jobs/" + jobID
+		r.WaitURL = "/deploy/v1/jobs/" + jobID + "/wait"
+	}
+	return r
 }
 
 func fail(c *app.RequestContext, status int, code, msg string) {
@@ -88,6 +110,18 @@ func HandlerWithLimits(adm Admitter, lim Limits) app.HandlerFunc {
 			unauthorized()
 			return
 		}
+		if a, ok := adm.(Authenticator); ok {
+			known, err := a.Authenticate(strings.TrimPrefix(authHeader, "Bearer "))
+			if err != nil {
+				slog.Error("webhook authentication failed", "err", err, "request_id", httpx.FromContext(c))
+				fail(c, consts.StatusInternalServerError, httpx.CodeInternalError, "internal error")
+				return
+			}
+			if !known {
+				unauthorized()
+				return
+			}
+		}
 		var body struct {
 			Tag string `json:"tag"`
 		}
@@ -110,9 +144,9 @@ func HandlerWithLimits(adm Admitter, lim Limits) app.HandlerFunc {
 				fail(c, consts.StatusBadRequest, httpx.CodeInvalidTag, "invalid tag")
 			}
 		case admission.OutcomeDuplicate:
-			c.JSON(consts.StatusOK, response{Status: "duplicate", Tag: body.Tag})
+			c.JSON(consts.StatusOK, jobResponse("duplicate", body.Tag, result.JobID))
 		case admission.OutcomeQueued:
-			c.JSON(consts.StatusAccepted, response{Status: "queued", Tag: body.Tag})
+			c.JSON(consts.StatusAccepted, jobResponse("queued", body.Tag, result.JobID))
 		case admission.OutcomeError:
 			if errors.Is(result.Error, admission.ErrQueueFull) {
 				fail(c, consts.StatusServiceUnavailable, httpx.CodeQueueFull, "queue full")

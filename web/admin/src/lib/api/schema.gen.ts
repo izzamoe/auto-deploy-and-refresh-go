@@ -566,7 +566,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app. */
+        /** Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app, diperiksa sebelum body dibaca. 202/200 duplicate kini memuat jobId, statusUrl, waitUrl (aditif, 003 FR-023). */
         post: operations["webhookDeploy"];
         delete?: never;
         options?: never;
@@ -988,6 +988,12 @@ export interface components {
             tag?: string;
             error?: string;
             code?: components["schemas"]["ErrorCode"];
+            /** @description BARU 003 (aditif); pada queued dan duplicate (job aktif) */
+            jobId?: string;
+            /** @description BARU 003; /deploy/v1/jobs/<jobId> */
+            statusUrl?: string;
+            /** @description BARU 003; /deploy/v1/jobs/<jobId>/wait */
+            waitUrl?: string;
         };
     };
     responses: {

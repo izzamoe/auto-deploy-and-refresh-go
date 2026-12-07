@@ -960,7 +960,7 @@ paths:
     post:
       tags: [webhook]
       operationId: webhookDeploy
-      summary: "Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app."
+      summary: "Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app, diperiksa sebelum body dibaca. 202/200 duplicate kini memuat jobId, statusUrl, waitUrl (aditif, 003 FR-023)."
       security:
         - webhookSecret: []
       requestBody:
@@ -1647,3 +1647,6 @@ components:
         tag: { type: string }
         error: { type: string }
         code: { $ref: "#/components/schemas/ErrorCode" }
+        jobId: { type: string, description: "BARU 003 (aditif); pada queued dan duplicate (job aktif)" }
+        statusUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>" }
+        waitUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>/wait" }
