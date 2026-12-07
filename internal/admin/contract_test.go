@@ -24,6 +24,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/cancel"
 	"github.com/izzamoe/auto-deploy/internal/github"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
 	"github.com/izzamoe/auto-deploy/internal/telegram"
@@ -185,6 +186,10 @@ func newContractEnv(t *testing.T, cov *contractCoverage) *contractEnv {
 	lister := &contractReleaseLister{}
 	RegisterReleasesRoutesHertz(h, NewReleasesHandler(apps, lister), mw)
 	RegisterSystemRoutesHertz(h, NewSystemLogsHandler("auto-deploy.service"), mw)
+	// 003 T055 (getJob, waitJob): a short server hold so a wait on a pending job answers fast.
+	waiter := ops.NewJobWaiter(queue, ops.WaitOptions{MaxHold: 200 * time.Millisecond, PerCredential: 4, Global: 32})
+	t.Cleanup(queue.AddJobObserver(waiter))
+	RegisterJobRoutesHertz(h, NewJobsHandler(apps, queue, waiter), mw)
 	RegisterAdminAPIRoutesHertz(h, NewAdminAPIHandler(apps, queue, progress.NewProgressTracker(), cancel.NewCancelService(queue)), mw)
 
 	return &contractEnv{

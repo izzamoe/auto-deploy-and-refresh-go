@@ -149,6 +149,14 @@ func TestContract(t *testing.T) {
 		e.do(contractCall{op: "listHistory", method: "GET", path: "/admin/api/v1/history", status: 200})
 		e.do(contractCall{op: "listHistory", method: "GET", path: "/admin/api/v1/history?appId=nope", status: 404})
 
+		// 003 T055 follow-up (HANDOFF §6c.5): the job handle endpoints.
+		e.do(contractCall{op: "getJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID, status: 200})
+		e.do(contractCall{op: "getJob", method: "GET", path: "/admin/api/v1/jobs/nope", status: 404})
+		e.do(contractCall{op: "getJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID, noCookie: true, status: 401})
+		e.do(contractCall{op: "waitJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID + "/wait?timeout=1", status: 200}) // pending: answers after the server hold
+		e.do(contractCall{op: "waitJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID + "/wait?timeout=0", status: 400, invalid: true})
+		e.do(contractCall{op: "waitJob", method: "GET", path: "/admin/api/v1/jobs/nope/wait?timeout=1", status: 404})
+
 		e.do(contractCall{op: "getJobLogs", method: "GET", path: "/admin/api/v1/jobs/" + jobID + "/logs", status: 200})
 		e.do(contractCall{op: "retryJob", method: "POST", path: "/admin/api/v1/history/" + jobID + "/retry", status: 409}) // same tag already pending
 		e.do(contractCall{op: "retryJob", method: "POST", path: "/admin/api/v1/history/nope/retry", status: 404})
