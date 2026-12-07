@@ -825,7 +825,7 @@ func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.Reque
 			return
 		}
 		if errors.Is(err, store.ErrDuplicate) {
-			writeAdminAPIErrorHertz(c, consts.StatusConflict, "Deploy already queued for this tag")
+			writeDuplicateJob(c, err, "Deploy already queued for this tag")
 			return
 		}
 		if errors.Is(err, store.ErrQueueFull) {
@@ -837,9 +837,29 @@ func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.Reque
 		return
 	}
 
-	_ = jobID // the 202 body carries it from T052 on
-	auth.AuditRequest(c, auth.EventDeployManual, "", "appId", c.Param("id"), "tag", body.Tag)
-	c.JSON(consts.StatusAccepted, map[string]string{"status": "queued", "tag": body.Tag})
+	auth.AuditRequest(c, auth.EventDeployManual, "", "appId", c.Param("id"), "tag", body.Tag, "jobId", jobID)
+	// 003 FR-023: the 202 names the job and where to read / wait for it (additive).
+	c.JSON(consts.StatusAccepted, map[string]string{
+		"status":    "queued",
+		"tag":       body.Tag,
+		"jobId":     jobID,
+		"statusUrl": adminJobURL(jobID),
+		"waitUrl":   adminJobURL(jobID) + "/wait",
+	})
+}
+
+// adminJobURL is the admin API path of one job (GET /admin/api/v1/jobs/{jobId}).
+func adminJobURL(jobID string) string { return "/admin/api/v1/jobs/" + jobID }
+
+// writeDuplicateJob answers 409 duplicate; a *store.DuplicateError adds the job already
+// pending or running for the tag as activeJobId (003 FR-023, FR-029b).
+func writeDuplicateJob(c *app.RequestContext, err error, msg string) {
+	var dup *store.DuplicateError
+	x := httpx.ErrorExtras{}
+	if errors.As(err, &dup) {
+		x.ActiveJobID = dup.ActiveJobID
+	}
+	httpx.WriteErrorWith(c, consts.StatusConflict, httpx.CodeDuplicate, msg, x)
 }
 
 // historyPageDefaults bound the page size the history endpoint will serve.
@@ -958,7 +978,12 @@ func (h *AdminAPIHandler) RetryHistoryJobHertz(ctx context.Context, c *app.Reque
 	retryJobID, err := h.queue.CreateRetryJob(jobID, app.ID, job.Tag)
 	if err != nil {
 		if errors.Is(err, store.ErrDuplicate) {
-			writeAdminAPIErrorHertz(c, consts.StatusConflict, "Deploy already pending for this tag")
+			writeDuplicateJob(c, err, "Deploy already pending for this tag")
+			return
+		}
+		if errors.Is(err, store.ErrQueueFull) {
+			// 003 NC-21: a retry obeys the per-app pending quota like any enqueue.
+			writeAdminAPIErrorHertz(c, consts.StatusServiceUnavailable, "Queue is full")
 			return
 		}
 		logHandlerError(c, "create retry job failed", err)

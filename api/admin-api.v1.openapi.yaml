@@ -389,16 +389,22 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status, tag]
+                required: [status, tag, jobId]
                 properties:
                   status: { type: string, enum: [queued] }
                   tag: { type: string }
-                  jobId: { type: string, description: "BARU. ID job yang dibuat." }
+                  jobId: { type: string, description: "ID job yang dibuat (selalu diisi sejak 003, FR-023)." }
+                  statusUrl: { type: string, description: "BARU 003; /admin/api/v1/jobs/<jobId>" }
+                  waitUrl: { type: string, description: "BARU 003; /admin/api/v1/jobs/<jobId>/wait" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409":
+          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
   /admin/api/v1/apps/{appId}/cancel:
     parameters:
@@ -787,7 +793,11 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409":
+          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
   /admin/api/v1/jobs/{jobId}/cancel:
     parameters:

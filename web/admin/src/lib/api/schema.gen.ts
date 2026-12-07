@@ -1634,8 +1634,12 @@ export interface operations {
                         /** @enum {string} */
                         status: "queued";
                         tag: string;
-                        /** @description BARU. ID job yang dibuat. */
-                        jobId?: string;
+                        /** @description ID job yang dibuat (selalu diisi sejak 003, FR-023). */
+                        jobId: string;
+                        /** @description BARU 003; /admin/api/v1/jobs/<jobId> */
+                        statusUrl?: string;
+                        /** @description BARU 003; /admin/api/v1/jobs/<jobId>/wait */
+                        waitUrl?: string;
                     };
                 };
             };
@@ -1643,7 +1647,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["QueueFull"];
         };
     };
@@ -2153,7 +2165,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["QueueFull"];
         };
     };
