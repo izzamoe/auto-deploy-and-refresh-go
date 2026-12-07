@@ -21,6 +21,82 @@ type migration struct {
 // migrations is the ordered registry applied by Migrate.
 var migrations = []migration{
 	{version: 1, name: "additive hardening schema: sessions, api tokens, app/job columns", up: migrateV1Additive},
+	{version: 2, name: "agent-native phase 1: scoped tokens, env flags, audit log, idempotency, job failure codes", up: migrateV2AgentNative},
+}
+
+// v2Columns are the 003 phase-1 columns (data-model §1.1, §1.5). Same rule as v1:
+// nullable or NOT NULL with a DEFAULT, so v1.18.0 keeps inserting rows unchanged and
+// an old token row reads back as kind 'legacy_full'.
+var v2Columns = []columnAdd{
+	{"api_tokens", "kind", "kind TEXT NOT NULL DEFAULT 'legacy_full'"},
+	{"api_tokens", "scopes", "scopes TEXT NOT NULL DEFAULT '[]'"},
+	{"api_tokens", "app_ids", `app_ids TEXT NOT NULL DEFAULT '["*"]'`},
+	{"api_tokens", "expires_at", "expires_at DATETIME"},
+	{"deploy_jobs", "failure_code", "failure_code TEXT NOT NULL DEFAULT ''"},
+	{"deploy_jobs", "started_at", "started_at DATETIME"},
+	{"deploy_jobs", "requested_by", "requested_by TEXT NOT NULL DEFAULT ''"},
+	{"deploy_jobs", "config_version_id", "config_version_id INTEGER"},
+}
+
+// v2Statements are the new phase-1 tables and indexes (data-model §1.2-§1.4).
+var v2Statements = []string{
+	`CREATE TABLE IF NOT EXISTS app_env_flags (
+		app_id     TEXT NOT NULL,
+		name       TEXT NOT NULL,
+		secret     INTEGER NOT NULL DEFAULT 1,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (app_id, name)
+	)`,
+	`CREATE TABLE IF NOT EXISTS audit_log (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		actor_kind    TEXT NOT NULL,
+		user_id       TEXT NOT NULL DEFAULT '',
+		token_id      TEXT NOT NULL DEFAULT '',
+		token_name    TEXT NOT NULL DEFAULT '',
+		agent_name    TEXT NOT NULL DEFAULT '',
+		agent_session TEXT NOT NULL DEFAULT '',
+		event         TEXT NOT NULL,
+		app_id        TEXT NOT NULL DEFAULT '',
+		target        TEXT NOT NULL DEFAULT '',
+		params_json   TEXT NOT NULL DEFAULT '{}',
+		outcome       TEXT NOT NULL,
+		failure_code  TEXT NOT NULL DEFAULT '',
+		request_id    TEXT NOT NULL DEFAULT '',
+		ip            TEXT NOT NULL DEFAULT '',
+		proposal_id   TEXT NOT NULL DEFAULT ''
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log(at)`,
+	`CREATE INDEX IF NOT EXISTS idx_audit_log_app_at ON audit_log(app_id, at)`,
+	`CREATE INDEX IF NOT EXISTS idx_audit_log_token_at ON audit_log(token_id, at)`,
+	`CREATE TABLE IF NOT EXISTS idempotency_keys (
+		scope_key      TEXT NOT NULL,
+		idem_key       TEXT NOT NULL,
+		route          TEXT NOT NULL,
+		request_sha256 TEXT NOT NULL,
+		status_code    INTEGER NOT NULL,
+		response_json  TEXT NOT NULL,
+		created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (scope_key, idem_key)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at)`,
+}
+
+// migrateV2AgentNative is expand-only: ADD COLUMN and CREATE ... IF NOT EXISTS, no
+// DROP/RENAME/CHECK (data-model §0). New timestamps are written by the stores as
+// SQLite "YYYY-MM-DD HH:MM:SS" UTC (LV-10).
+func migrateV2AgentNative(tx *sql.Tx) error {
+	for _, c := range v2Columns {
+		if err := addColumnIfMissing(tx, c.table, c.column, c.definition); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range v2Statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("%w (statement: %.60s)", err, stmt)
+		}
+	}
+	return nil
 }
 
 // columnAdd is one ALTER TABLE ... ADD COLUMN of data-model §2.
