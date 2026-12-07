@@ -213,6 +213,7 @@ func main() {
 		os.Exit(1)
 	}
 	go cleanSessions(ctx, adminSessions)
+	go sweepAudit(ctx, auditStore, serviceCfg.AuditRetentionDays) // 003 FR-020
 	apiTokens, err := store.NewAPITokenStore(db)
 	if err != nil {
 		slog.Error("api token store init failed", "err", err)
@@ -345,6 +346,7 @@ func main() {
 		Releases:    releasesHandler,
 		ServiceUnit: serviceUnitHandler,
 		SystemLogs:  systemLogsHandler,
+		Audit:       admin.NewAuditHandler(auditStore),
 	})
 	go func() {
 		slog.Info("starting", "addr", serviceCfg.ListenAddr)
@@ -388,6 +390,34 @@ func cleanSessions(ctx context.Context, sessions *store.AdminSessionStore) {
 			run()
 		}
 	}
+}
+
+// sweepAudit deletes audit rows older than the retention at start and then every hour
+// (003 FR-020, Q15: 90 days by default).
+func sweepAudit(ctx context.Context, audit *store.AuditStore, retentionDays int) {
+	run := func() {
+		n, err := sweepAuditOnce(audit, time.Now(), retentionDays)
+		if err != nil {
+			slog.Warn("audit retention sweep failed", "err", err)
+		} else if n > 0 {
+			slog.Info("deleted old audit rows", "count", n, "retention_days", retentionDays)
+		}
+	}
+	run()
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
+}
+
+func sweepAuditOnce(audit *store.AuditStore, now time.Time, retentionDays int) (int64, error) {
+	return audit.Sweep(now.AddDate(0, 0, -retentionDays))
 }
 
 // queueSelfDeployResolver settles a self-deploy job in the queue.

@@ -106,6 +106,9 @@ var ScopeRegistry = map[string]RouteScope{
 	// Event socket: protocol 3 only for scoped tokens, filtered per app (R-C4, R-C5).
 	k("GET", "/admin/events/v1/ws"): {Scope: ScopeAppsRead},
 
+	// Audit (audit:read): rows of the token's apps only (FR-019, FR-004).
+	k("GET", v1+"/audit"): {Scope: ScopeAuditRead},
+
 	// Logs (logs:read): app and job logs carry text the app printed.
 	k("GET", v1+"/apps/:id/logs"):     {Scope: ScopeLogsRead, AppFrom: AppFromPath, Param: "id"},
 	k("GET", v1+"/jobs/:job_id/logs"): {Scope: ScopeLogsRead, AppFrom: AppFromJob, Param: "job_id"},

@@ -144,6 +144,28 @@ paths:
               schema: { $ref: "#/components/schemas/StatusMessage" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/api/v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: "BARU 003: audit append-only (sesi atau token scope audit:read; token scoped hanya baris app-nya; FR-019). Kursor = id menurun."
+      parameters:
+        - { name: appId, in: query, required: false, schema: { type: string } }
+        - { name: tokenId, in: query, required: false, schema: { type: string } }
+        - { name: since, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: until, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /admin/api/v1/tokens:
     get:
       tags: [tokens]
@@ -1149,6 +1171,35 @@ components:
           type: array
           description: "BARU 003; pada 403 insufficient_scope"
           items: { $ref: "#/components/schemas/Scope" }
+    AuditEntry:
+      type: object
+      required: [id, at, actorKind, event, outcome]
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        actorKind: { type: string, enum: [session, token, deploy_token, system, anonymous] }
+        userId: { type: string }
+        tokenId: { type: string }
+        tokenName: { type: string }
+        agentName: { type: string }
+        agentSession: { type: string }
+        event: { type: string }
+        appId: { type: string }
+        target: { type: string }
+        params: { type: object }
+        outcome: { type: string, enum: [ok, denied, failed] }
+        failureCode: { type: string }
+        requestId: { type: string }
+        ip: { type: string }
+        proposalId: { type: string }
+    AuditPage:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        nextCursor: { type: [string, "null"] }
     EnvVarView:
       type: object
       required: [name, secret, set]

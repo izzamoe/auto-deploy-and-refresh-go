@@ -35,6 +35,7 @@ GET /admin/api/v1/apps/:id/logs
 GET /admin/api/v1/apps/:id/releases
 GET /admin/api/v1/apps/:id/service-unit/preview
 GET /admin/api/v1/apps/:id/service/status
+GET /admin/api/v1/audit
 GET /admin/api/v1/github
 GET /admin/api/v1/history
 GET /admin/api/v1/jobs/:job_id/logs
