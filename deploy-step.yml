@@ -1,24 +1,26 @@
 # Optional/manual GitHub Actions step to trigger deployment after a successful release build.
 # This snippet is not enabled by this repository's release workflow by default.
 #
-# OPTIONAL MANUAL SETUP — Add these secrets to the repository that will use this snippet:
+# OPTIONAL MANUAL SETUP — Add these secrets to the repository that will use this snippet
+# (the same names as the CI recipe in docs/llms/03-cicd-recipe.md and /llms-full.txt):
 #   Settings → Secrets and variables → Actions → New repository secret
 #
-#   DEPLOY_WEBHOOK_SECRET  →  The bearer token for your app
-#   DEPLOY_WEBHOOK_URL     →  Your server URL, e.g. http://YOUR_SERVER_IP:9000
+#   DEPLOY_URL    →  Base URL of your server, without a path, e.g. https://deploy.example.com
+#   DEPLOY_TOKEN  →  The webhook secret of your app (the "deploy token")
 #
-# NOTE: In multi-app mode, each app has its own unique DEPLOY_WEBHOOK_SECRET.
-# The server identifies which app to deploy based on the secret provided.
-# Add apps and get their secrets via the admin UI at /admin/ (Apps page).
+# NOTE: In multi-app mode, each app has its own unique DEPLOY_TOKEN.
+# The server identifies which app to deploy based on the token provided.
+# Add apps and get their tokens via the admin UI at /admin/ (Apps page).
 #
-# RESPONSE CONTRACT:
-#   202 Accepted = deploy queued successfully (always for valid requests)
-#   200 OK       = tag already pending/running (duplicate — not re-queued)
+# RESPONSE CONTRACT (POST /webhook):
+#   202 Accepted = deploy queued; the body carries jobId, statusUrl, waitUrl
+#   200 OK       = tag already pending/running (duplicate — not re-queued); same job fields
 #   401 Unauthorized = invalid bearer token
 #   400 Bad Request  = missing or empty tag
 #   503 Service Unavailable = queue full
 #
-#   This step passes for any 2xx response.
+#   curl -f fails this step for any 4xx/5xx answer. The step then waits on the job with the
+#   same token (GET /deploy/v1/jobs/<jobId>/wait) and fails unless the deploy succeeded.
 #
 # HOW TO USE:
 #   Copy the step below into your own workflow only when you explicitly want
@@ -26,21 +28,30 @@
 #   The repository release workflow publishes assets but does not include this step automatically.
 #   Add `if: github.event_name == 'release'` if your workflow handles multiple triggers.
 
-- name: Trigger deployment
+- name: Deploy and wait for the result
   if: success()
+  env:
+    DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
+    DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
   run: |
-    HTTP_STATUS=$(curl -s -o /tmp/deploy-response.txt -w '%{http_code}' \
-      -X POST "${{ secrets.DEPLOY_WEBHOOK_URL }}/webhook" \
-      -H "Authorization: Bearer ${{ secrets.DEPLOY_WEBHOOK_SECRET }}" \
+    set -euo pipefail
+    resp=$(curl -fsS -X POST "$DEPLOY_URL/webhook" \
+      -H "Authorization: Bearer $DEPLOY_TOKEN" \
       -H "Content-Type: application/json" \
+      -H "Idempotency-Key: $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
       -d "{\"tag\": \"${{ github.ref_name }}\"}" \
       --connect-timeout 10 \
       --max-time 120)
-    echo "Deploy webhook response (HTTP $HTTP_STATUS):"
-    cat /tmp/deploy-response.txt
-    echo ""
-    if [ "$HTTP_STATUS" -lt 200 ] || [ "$HTTP_STATUS" -ge 300 ]; then
-      echo "::error::Deployment failed with HTTP $HTTP_STATUS"
-      exit 1
-    fi
-    echo "Deployment triggered successfully"
+    echo "Deploy webhook response: $resp"
+    job=$(jq -r .jobId <<<"$resp")
+    deadline=$((SECONDS + 900))
+    while :; do
+      [ "$SECONDS" -lt "$deadline" ] || { echo "::error::timed out waiting for job $job"; exit 1; }
+      st=$(curl -fsS --max-time 60 "$DEPLOY_URL/deploy/v1/jobs/$job/wait?timeout=600" \
+            -H "Authorization: Bearer $DEPLOY_TOKEN") || { sleep 5; continue; }
+      [ "$(jq -r .terminal <<<"$st")" = true ] && break
+    done
+    echo "$st" | jq .
+    [ "$(jq -r .status <<<"$st")" = succeeded ] || {
+      echo "::error::deploy $(jq -r .status <<<"$st"): $(jq -r '.failureCode // "unknown"' <<<"$st")"; exit 1; }
+    echo "Deployment succeeded"

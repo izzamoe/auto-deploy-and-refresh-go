@@ -216,8 +216,8 @@ every visitor shares the proxy's single rate-limit bucket. An invalid entry stop
 Each application configured in the Admin UI has a unique webhook secret.
 1. Create your application in the Admin UI.
 2. Add the following secrets to your GitHub repository (Settings → Secrets and variables → Actions):
-   - `DEPLOY_WEBHOOK_SECRET`: The secret token generated for the app.
-   - `DEPLOY_WEBHOOK_URL`: `http://YOUR_SERVER_IP:9000`
+   - `DEPLOY_TOKEN`: The webhook secret generated for the app (the "deploy token").
+   - `DEPLOY_URL`: The base URL of the server, without a path, e.g. `http://YOUR_SERVER_IP:9000`
 
 Refer to `deploy-step.yml` for an optional/manual workflow snippet to include in a workflow that should notify this service.
 The repository release workflow does not include that webhook call automatically; if you copy the snippet into another workflow, keep it after the GitHub release publish step so deployments only see already-published assets.

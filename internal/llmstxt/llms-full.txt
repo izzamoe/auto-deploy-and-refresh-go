@@ -168,7 +168,7 @@ stat -c%s "$ASSET"   # → below 104857600
 
 ## The pipeline to generate
 
-> Build for Linux, publish the release with the asset named exactly as configured, then call the webhook — in that order. Treat HTTP 200 (`duplicate`) as success alongside 202.
+> Build for Linux, publish the release with the asset named exactly as configured, call the webhook, then wait on the returned job until it ends — in that order. Treat HTTP 200 (`duplicate`) as success alongside 202, and gate the pipeline on the job's final `status`.
 
 ## Ordering rule
 
@@ -224,37 +224,61 @@ jobs:
           files: <ARTIFACT_NAME>
           fail_on_unmatched_files: true
 
-      # Only now is the asset downloadable.
-      - name: Trigger deploy
+      # Only now is the asset downloadable. The webhook answers with the job it queued
+      # (or the one already running for this tag); the step then waits for that job and
+      # fails the pipeline unless the deploy succeeded.
+      - name: Deploy and wait for the result
         env:
           DEPLOY_URL: ${{ secrets.DEPLOY_URL }}
           DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
         run: |
           set -euo pipefail
-          code=$(curl -sS -o response.json -w '%{http_code}' -X POST "$DEPLOY_URL" \
+          code=$(curl -sS -o response.json -w '%{http_code}' -X POST "$DEPLOY_URL/webhook" \
             -H "Authorization: Bearer $DEPLOY_TOKEN" \
             -H 'Content-Type: application/json' \
+            -H "Idempotency-Key: $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             -d "{\"tag\": \"${GITHUB_REF_NAME}\"}")
-          cat response.json
+          cat response.json; echo
           case "$code" in
             202) echo "deploy queued" ;;
-            200) echo "already queued for this tag — treating as success" ;;
+            200) echo "already queued for this tag — waiting for that job" ;;
             503) echo "::error::deploy queue is full, retry later"; exit 1 ;;
             401) echo "::error::DEPLOY_TOKEN rejected — was it rotated in the admin UI?"; exit 1 ;;
             *)   echo "::error::webhook returned $code"; exit 1 ;;
           esac
+          job=$(jq -r .jobId response.json)
+          deadline=$((SECONDS + 900))
+          while :; do
+            [ "$SECONDS" -lt "$deadline" ] || { echo "::error::timed out waiting for job $job"; exit 1; }
+            # The server holds each wait for at most ~25 s and then answers the current
+            # state with X-Wait-Timeout: true; ask again until the job is terminal.
+            code=$(curl -sS -o wait.json -w '%{http_code}' --max-time 60 \
+                    "$DEPLOY_URL/deploy/v1/jobs/$job/wait?timeout=600" \
+                    -H "Authorization: Bearer $DEPLOY_TOKEN") || { sleep 5; continue; }  # network error
+            case "$code" in
+              200) ;;
+              429|5??) sleep 5; continue ;;   # busy or restarting: ask again
+              *) echo "::error::job wait returned $code: $(cat wait.json)"; exit 1 ;;
+            esac
+            st=$(cat wait.json)
+            [ "$(jq -r .terminal <<<"$st")" = true ] && break
+          done
+          echo "$st" | jq .
+          [ "$(jq -r .status <<<"$st")" = succeeded ] || {
+            echo "::error::deploy $(jq -r .status <<<"$st"): $(jq -r '.failureCode // "unknown"' <<<"$st")"; exit 1; }
 ```
 
 ## Repository secrets to create
 
 | Secret | Value |
 | --- | --- |
-| `DEPLOY_URL` | Full webhook URL, e.g. `https://deploy.example.com/webhook` |
-| `DEPLOY_TOKEN` | The per-application token from the admin UI |
+| `DEPLOY_URL` | Base URL of this server, without a path, e.g. `https://deploy.example.com` |
+| `DEPLOY_TOKEN` | The per-application webhook secret from the admin UI (the "deploy token") |
 
 Both are per application. One token per app keeps a leak scoped to a single deploy target.
 The token is stored on the server only as a SHA-256 hash, so it cannot be recovered — if
-it is lost, the owner reissues it and you update the secret.
+it is lost, the owner reissues it and you update the secret. The same token authenticates
+`POST /webhook` and `GET /deploy/v1/jobs/…`; it never opens the admin API.
 
 ## Non-Go projects
 
@@ -269,20 +293,24 @@ The contract is language-agnostic: it only asks for a self-contained Linux ELF e
 
 ## Verifying the rollout
 
-A 202 means *accepted*, not *deployed*. The webhook has no way to report the final
-outcome. If the pipeline must gate on a successful rollout, have the owner check the app's
-history page in the admin UI, or poll the admin API with an admin session — the deploy
-token does not grant access to those endpoints.
+A 202 means *accepted*, not *deployed*. The webhook body carries the job handle
+(`jobId`, `statusUrl`, `waitUrl`); the template above waits on `waitUrl` with the same
+deploy token and fails the pipeline unless the job ends `succeeded`. The answer names the
+`failureCode` and whether the server `rolledBack`; it never contains logs — those stay in
+the admin UI. See the webhook reference for the job endpoints.
 
 ---
 
 ## Webhook reference
 
-> `POST /webhook` with `Authorization: Bearer <app-token>` and `{"tag": "v1.2.3"}`. 202 means queued, 200 means the same tag is already in flight, and neither means the deploy succeeded.
+> `POST /webhook` with `Authorization: Bearer <app-token>` and `{"tag": "v1.2.3"}`. 202 means queued, 200 means the same tag is already in flight; both return a `jobId`. Neither means the deploy succeeded — wait on `GET /deploy/v1/jobs/{jobId}/wait` with the same token for the outcome.
 
-This is the only endpoint your pipeline calls. Everything else on this server is the
-admin UI and its JSON API (`/admin/api/v1`), which needs an admin session or an admin API
-token that your pipeline does not have. The webhook token is not accepted there either.
+Your pipeline calls three endpoints, all with the same per-application token (the "deploy
+token"): `POST /webhook`, `GET /deploy/v1/jobs/{jobId}` and `GET /deploy/v1/jobs/{jobId}/wait`.
+Everything else on this server is the admin UI and its JSON API (`/admin/api/v1`), which
+needs an admin session or an admin API token that your pipeline does not have. The deploy
+token is not accepted there, and an admin API token (`adt_…`) is not accepted on the deploy
+endpoints.
 
 ## Request
 
@@ -303,10 +331,10 @@ and target service all come from the app's stored configuration, not from the re
 
 | Status | `status` | Meaning | What your pipeline should do |
 | --- | --- | --- | --- |
-| 202 | `queued` | Accepted; the deploy runs in the background. | Succeed. |
-| 200 | `duplicate` | This tag is already queued or running for this app. | Succeed — it is not an error. |
-| 400 | `error` | Body unparseable, or `tag` missing/empty. | Fail; the request is malformed. |
-| 401 | `error` | No `Bearer` prefix, or no app matches the token hash. | Fail; the token is wrong or was rotated. |
+| 202 | `queued` | Accepted; the deploy runs in the background. The body names the new job. | Wait on `waitUrl`. |
+| 200 | `duplicate` | This tag is already queued or running for this app. The body names that job. | Wait on `waitUrl` — it is not an error. |
+| 400 | `error` | Body unparseable, or `tag` missing/empty (only once the token is accepted). | Fail; the request is malformed. |
+| 401 | `error` | No `Bearer` prefix, or no enabled app matches the token hash. The token is checked before the body is read. | Fail; the token is wrong or was rotated. |
 | 429 | `error` | Too many failed authentications from this address (30 per minute); carries `Retry-After`. Requests with a valid token are not counted. | Fix the token; retry after the delay. |
 | 503 | `error` | The app's queue is full (default 10 pending). | Back off and retry; do not fail hard. |
 | 500 | `error` | Internal failure while enqueueing. The body is the fixed `internal error`; details are in the server log. | Retry once, then fail. |
@@ -315,6 +343,37 @@ Every error body also carries a machine-readable `code` (for example `rate_limit
 `internal_error`) and every response an `X-Request-ID` header; clients that ignore both keep
 working. A 401 is deliberately identical whether the token is malformed or simply unknown —
 it never reveals which applications exist.
+
+A 202 or 200 body also carries the job handle (fields older clients simply ignore):
+
+```json
+{"status": "queued", "tag": "v1.2.3", "jobId": "9f3c…", "statusUrl": "/deploy/v1/jobs/9f3c…", "waitUrl": "/deploy/v1/jobs/9f3c…/wait"}
+```
+
+## Job status for CI
+
+`GET /deploy/v1/jobs/{jobId}` and `GET /deploy/v1/jobs/{jobId}/wait?timeout=<seconds>`,
+both with `Authorization: Bearer <app-token>`:
+
+```json
+{"jobId": "9f3c…", "appName": "kas", "tag": "v1.2.3", "trigger": "webhook", "status": "failed",
+ "terminal": true, "phase": "healthcheck", "failureCode": "health_crashloop", "retryable": null,
+ "hint": null, "rolledBack": true, "createdAt": "2026-12-07T10:00:00Z",
+ "startedAt": "2026-12-07T10:00:01Z", "finishedAt": "2026-12-07T10:00:41Z"}
+```
+
+- `status` is `pending`, `in_progress`, `cancel_requested`, `succeeded`, `failed` or
+  `canceled`; `terminal` is true for the last three. `failureCode` is null unless the job failed or was
+  canceled.
+- The answer never contains logs, the raw error message, environment values or host paths.
+  Read the logs in the admin UI.
+- A job of another application answers 404 exactly like a job that does not exist.
+- `wait` returns as soon as the job ends (within a second), or after the server's hold limit
+  (about 25 s, at most 40 s) with the current, non-terminal state and the header
+  `X-Wait-Timeout: true` — call it again until `terminal` is true. `timeout` is 1–600
+  seconds (default 60); anything else is a 400.
+- At most 4 waits at once per token (32 per server); more answer 429 with `Retry-After: 5`.
+- Failed authentications here and on `/webhook` count in the same 30-per-minute window.
 
 ## What happens after 202
 

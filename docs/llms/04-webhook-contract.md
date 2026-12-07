@@ -1,10 +1,13 @@
 # Webhook reference
 
-> `POST /webhook` with `Authorization: Bearer <app-token>` and `{"tag": "v1.2.3"}`. 202 means queued, 200 means the same tag is already in flight, and neither means the deploy succeeded.
+> `POST /webhook` with `Authorization: Bearer <app-token>` and `{"tag": "v1.2.3"}`. 202 means queued, 200 means the same tag is already in flight; both return a `jobId`. Neither means the deploy succeeded — wait on `GET /deploy/v1/jobs/{jobId}/wait` with the same token for the outcome.
 
-This is the only endpoint your pipeline calls. Everything else on this server is the
-admin UI and its JSON API (`/admin/api/v1`), which needs an admin session or an admin API
-token that your pipeline does not have. The webhook token is not accepted there either.
+Your pipeline calls three endpoints, all with the same per-application token (the "deploy
+token"): `POST /webhook`, `GET /deploy/v1/jobs/{jobId}` and `GET /deploy/v1/jobs/{jobId}/wait`.
+Everything else on this server is the admin UI and its JSON API (`/admin/api/v1`), which
+needs an admin session or an admin API token that your pipeline does not have. The deploy
+token is not accepted there, and an admin API token (`adt_…`) is not accepted on the deploy
+endpoints.
 
 ## Request
 
@@ -25,10 +28,10 @@ and target service all come from the app's stored configuration, not from the re
 
 | Status | `status` | Meaning | What your pipeline should do |
 | --- | --- | --- | --- |
-| 202 | `queued` | Accepted; the deploy runs in the background. | Succeed. |
-| 200 | `duplicate` | This tag is already queued or running for this app. | Succeed — it is not an error. |
-| 400 | `error` | Body unparseable, or `tag` missing/empty. | Fail; the request is malformed. |
-| 401 | `error` | No `Bearer` prefix, or no app matches the token hash. | Fail; the token is wrong or was rotated. |
+| 202 | `queued` | Accepted; the deploy runs in the background. The body names the new job. | Wait on `waitUrl`. |
+| 200 | `duplicate` | This tag is already queued or running for this app. The body names that job. | Wait on `waitUrl` — it is not an error. |
+| 400 | `error` | Body unparseable, or `tag` missing/empty (only once the token is accepted). | Fail; the request is malformed. |
+| 401 | `error` | No `Bearer` prefix, or no enabled app matches the token hash. The token is checked before the body is read. | Fail; the token is wrong or was rotated. |
 | 429 | `error` | Too many failed authentications from this address (30 per minute); carries `Retry-After`. Requests with a valid token are not counted. | Fix the token; retry after the delay. |
 | 503 | `error` | The app's queue is full (default 10 pending). | Back off and retry; do not fail hard. |
 | 500 | `error` | Internal failure while enqueueing. The body is the fixed `internal error`; details are in the server log. | Retry once, then fail. |
@@ -37,6 +40,37 @@ Every error body also carries a machine-readable `code` (for example `rate_limit
 `internal_error`) and every response an `X-Request-ID` header; clients that ignore both keep
 working. A 401 is deliberately identical whether the token is malformed or simply unknown —
 it never reveals which applications exist.
+
+A 202 or 200 body also carries the job handle (fields older clients simply ignore):
+
+```json
+{"status": "queued", "tag": "v1.2.3", "jobId": "9f3c…", "statusUrl": "/deploy/v1/jobs/9f3c…", "waitUrl": "/deploy/v1/jobs/9f3c…/wait"}
+```
+
+## Job status for CI
+
+`GET /deploy/v1/jobs/{jobId}` and `GET /deploy/v1/jobs/{jobId}/wait?timeout=<seconds>`,
+both with `Authorization: Bearer <app-token>`:
+
+```json
+{"jobId": "9f3c…", "appName": "kas", "tag": "v1.2.3", "trigger": "webhook", "status": "failed",
+ "terminal": true, "phase": "healthcheck", "failureCode": "health_crashloop", "retryable": null,
+ "hint": null, "rolledBack": true, "createdAt": "2026-12-07T10:00:00Z",
+ "startedAt": "2026-12-07T10:00:01Z", "finishedAt": "2026-12-07T10:00:41Z"}
+```
+
+- `status` is `pending`, `in_progress`, `cancel_requested`, `succeeded`, `failed` or
+  `canceled`; `terminal` is true for the last three. `failureCode` is null unless the job failed or was
+  canceled.
+- The answer never contains logs, the raw error message, environment values or host paths.
+  Read the logs in the admin UI.
+- A job of another application answers 404 exactly like a job that does not exist.
+- `wait` returns as soon as the job ends (within a second), or after the server's hold limit
+  (about 25 s, at most 40 s) with the current, non-terminal state and the header
+  `X-Wait-Timeout: true` — call it again until `terminal` is true. `timeout` is 1–600
+  seconds (default 60); anything else is a 400.
+- At most 4 waits at once per token (32 per server); more answer 429 with `Retry-After: 5`.
+- Failed authentications here and on `/webhook` count in the same 30-per-minute window.
 
 ## What happens after 202
 
