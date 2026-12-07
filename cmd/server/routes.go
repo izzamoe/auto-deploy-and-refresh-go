@@ -16,6 +16,9 @@ type Deps struct {
 	PublicPage app.HandlerFunc
 	ClientIPs  *auth.ClientIPResolver
 	Admission  webhook.Admitter
+	// DeployJobs serves /deploy/v1/jobs/* (003 FR-025); its Limits are ignored: RegisterAll
+	// shares one failure window between /webhook and /deploy/v1.
+	DeployJobs webhook.JobsConfig
 
 	Session     *admin.SessionHandler
 	Tokens      *admin.TokensHandler
@@ -41,7 +44,13 @@ type Deps struct {
 func RegisterAll(h *server.Hertz, d Deps) {
 	admin.RegisterSessionRoutesHertz(h, d.Session, d.AuthMW)
 	admin.RegisterTokenRoutesHertz(h, d.Tokens, d.AuthMW)
-	h.POST("/webhook", webhook.HandlerWithLimits(d.Admission, webhook.Limits{ClientIP: d.ClientIPs}))
+	deployLimits := webhook.NewLimits(d.ClientIPs) // failed secrets of /webhook and /deploy/v1 count together
+	h.POST("/webhook", webhook.HandlerWithLimits(d.Admission, deployLimits))
+	jobs := d.DeployJobs
+	jobs.Limits = deployLimits
+	getJob, waitJob := webhook.JobHandlers(jobs)
+	h.GET("/deploy/v1/jobs/:jobId", getJob)
+	h.GET("/deploy/v1/jobs/:jobId/wait", waitJob)
 	llmstxt.RegisterRoutesHertz(h)
 	admin.RegisterAdminEventRoutesHertz(h, d.EventHub, d.AuthMW)
 	admin.RegisterAccountRoutesHertz(h, d.Account, d.AuthMW)

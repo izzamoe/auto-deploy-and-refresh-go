@@ -74,6 +74,8 @@ func TestProxyRoutesAPIToBackendAndTheRestToFrontend(t *testing.T) {
 		{"/admin/api/v1/session", "backend"},
 		{"/admin/events/v1/ws", "backend"},
 		{"/webhook", "backend"},
+		{"/deploy/v1/jobs/j1", "backend"},
+		{"/deploy/v1/jobs/j1/wait?timeout=5", "backend"},
 		{"/llms.txt", "backend"},
 		{"/llms-full.txt", "backend"},
 		{"/admin/", "frontend"},
@@ -84,6 +86,7 @@ func TestProxyRoutesAPIToBackendAndTheRestToFrontend(t *testing.T) {
 		// Prefix lookalikes must not leak to the backend.
 		{"/admin/apis/x", "frontend"},
 		{"/webhooks", "frontend"},
+		{"/deploy/v1x", "frontend"},
 		{"/admin/eventsfoo", "frontend"},
 	}
 	for _, tc := range cases {

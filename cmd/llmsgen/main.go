@@ -407,6 +407,9 @@ func renderRouteTable(routes []route) string {
 			auth = "admin session"
 		case r.Path == "/webhook":
 			auth = "bearer token"
+		case strings.HasPrefix(r.Path, "/deploy/v1/"):
+			// 003 FR-025: the same per-app webhook secret ("deploy token"), never an adt_ token.
+			auth = "deploy token"
 		}
 		fmt.Fprintf(&b, "| %s | `%s` | %s |\n", r.Method, r.Path, auth)
 	}

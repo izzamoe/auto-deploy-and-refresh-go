@@ -180,6 +180,9 @@ var SessionOnlyRoutes = map[string]bool{
 // WebhookSecretRoutes authenticate with the per-app webhook secret in the handler.
 var WebhookSecretRoutes = map[string]bool{
 	k("POST", "/webhook"): true,
+	// 003 FR-025: CI reads and waits for its own app's jobs with the same secret.
+	k("GET", "/deploy/v1/jobs/:jobId"):      true,
+	k("GET", "/deploy/v1/jobs/:jobId/wait"): true,
 }
 
 // LegacyOnlyRoutes serve sessions and legacy_full tokens only; a scoped token gets 403

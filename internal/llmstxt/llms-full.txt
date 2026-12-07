@@ -488,7 +488,9 @@ matches what the binary actually serves.
 | PUT | `/admin/api/v1/apps/:id/args` | admin session |
 | POST | `/admin/api/v1/apps/:id/deploy` | admin session |
 | GET | `/admin/api/v1/apps/:id/env` | admin session |
+| PATCH | `/admin/api/v1/apps/:id/env` | admin session |
 | PUT | `/admin/api/v1/apps/:id/env` | admin session |
+| POST | `/admin/api/v1/apps/:id/env/:name/reveal` | admin session |
 | GET | `/admin/api/v1/apps/:id/logs` | admin session |
 | GET | `/admin/api/v1/apps/:id/releases` | admin session |
 | POST | `/admin/api/v1/apps/:id/service-unit/apply` | admin session |
@@ -514,6 +516,8 @@ matches what the binary actually serves.
 | POST | `/admin/api/v1/tokens` | admin session |
 | DELETE | `/admin/api/v1/tokens/:id` | admin session |
 | GET | `/admin/events/v1/ws` | admin session |
+| GET | `/deploy/v1/jobs/:jobId` | deploy token |
+| GET | `/deploy/v1/jobs/:jobId/wait` | deploy token |
 | GET | `/llms-full.txt` | public |
 | GET | `/llms.txt` | public |
 | POST | `/webhook` | bearer token |

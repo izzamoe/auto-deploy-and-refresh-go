@@ -25,8 +25,10 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/download"
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
+	"github.com/izzamoe/auto-deploy/internal/webhook"
 )
 
 func main() {
@@ -174,6 +176,13 @@ func main() {
 	// Topic logs:system: one shared `journalctl -f -o json` while subscribed (Q-5=A).
 	adminEventHub.SetSystemLogUnit(serviceCfg.SelfServiceName)
 	q.SetJobObserver(adminEventHub)
+	// 003 FR-026: job waits are woken by the job observer (no DB polling, R-A3).
+	jobWaiter := ops.NewJobWaiter(q, ops.WaitOptions{
+		MaxHold:       serviceCfg.JobWaitMaxHold,
+		PerCredential: serviceCfg.JobWaitPerCredential,
+		Global:        serviceCfg.JobWaitGlobal,
+	})
+	q.AddJobObserver(jobWaiter)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	githubClient := github.NewClient(serviceCfg.GitHubToken)
@@ -334,6 +343,7 @@ func main() {
 		PublicPage:  publicPage,
 		ClientIPs:   clientIPs,
 		Admission:   admissionSvc,
+		DeployJobs:  webhook.JobsConfig{Apps: appStore, Jobs: q, Waiter: jobWaiter},
 		Session:     sessionHandler,
 		Tokens:      tokensHandler,
 		EventHub:    adminEventHub,

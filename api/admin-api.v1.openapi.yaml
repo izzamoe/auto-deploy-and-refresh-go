@@ -16,6 +16,7 @@ tags:
   - name: system
   - name: stats
   - name: webhook
+  - name: deploy-token
 security:
   - sessionCookie: []
   - bearerToken: []
@@ -1018,6 +1019,47 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
+  /deploy/v1/jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [deploy-token]
+      operationId: deployTokenGetJob
+      summary: "BARU 003. Status job milik app rahasia webhook pemanggil; tanpa log, errorMsg, env, path host (FR-025; contracts/deploy-token-jobs.md). Job app lain = 404 yang sama dengan job tak dikenal."
+      security:
+        - webhookSecret: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeployJobStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /deploy/v1/jobs/{jobId}/wait:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+      - $ref: "#/components/parameters/WaitTimeout"
+    get:
+      tags: [deploy-token]
+      operationId: deployTokenWaitJob
+      summary: "BARU 003. Long-poll status job (FR-025, FR-026): kembali < 1 s setelah job terminal, atau setelah batas tahan server (JOB_WAIT_MAX_HOLD, default 25 s) dengan status non-terminal dan X-Wait-Timeout true; klien memanggil ulang. Maks 4 wait bersamaan per rahasia, 32 global (429, Retry-After 5)."
+      security:
+        - webhookSecret: []
+      responses:
+        "200":
+          description: "Status saat kembali; X-Wait-Timeout true bila belum terminal"
+          headers:
+            X-Wait-Timeout:
+              schema: { type: string, enum: ["true", "false"] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeployJobStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 components:
   securitySchemes:
     sessionCookie:
@@ -1060,6 +1102,12 @@ components:
       required: false
       description: "BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat)."
       schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,32}$" }
+    WaitTimeout:
+      name: timeout
+      in: query
+      required: false
+      description: "BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true."
+      schema: { type: integer, minimum: 1, maximum: 600, default: 60 }
     LogLines:
       name: lines
       in: query
@@ -1660,3 +1708,24 @@ components:
         jobId: { type: string, description: "BARU 003 (aditif); pada queued dan duplicate (job aktif)" }
         statusUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>" }
         waitUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>/wait" }
+    DeployJobStatus:
+      type: object
+      description: "BARU 003. Untuk deploy token (rahasia webhook): tanpa log, tanpa errorMsg, tanpa path host"
+      additionalProperties: false
+      required: [jobId, appName, tag, trigger, status, terminal, rolledBack, createdAt]
+      properties:
+        jobId: { type: string }
+        appName: { type: string }
+        tag: { type: string }
+        trigger: { $ref: "#/components/schemas/JobTrigger" }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        terminal: { type: boolean }
+        phase: { $ref: "#/components/schemas/Phase" }
+        failureCode: { oneOf: [{ $ref: "#/components/schemas/FailureCode" }, { type: "null" }] }
+        retryable: { type: [boolean, "null"] }
+        hint: { type: [string, "null"] }
+        rolledBack: { type: boolean }
+        artifactSha256: { type: string }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }

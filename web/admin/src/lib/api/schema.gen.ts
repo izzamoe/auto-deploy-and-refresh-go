@@ -574,6 +574,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/deploy/v1/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Status job milik app rahasia webhook pemanggil; tanpa log, errorMsg, env, path host (FR-025; contracts/deploy-token-jobs.md). Job app lain = 404 yang sama dengan job tak dikenal. */
+        get: operations["deployTokenGetJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deploy/v1/jobs/{jobId}/wait": {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Long-poll status job (FR-025, FR-026): kembali < 1 s setelah job terminal, atau setelah batas tahan server (JOB_WAIT_MAX_HOLD, default 25 s) dengan status non-terminal dan X-Wait-Timeout true; klien memanggil ulang. Maks 4 wait bersamaan per rahasia, 32 global (429, Retry-After 5). */
+        get: operations["deployTokenWaitJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -995,6 +1036,27 @@ export interface components {
             /** @description BARU 003; /deploy/v1/jobs/<jobId>/wait */
             waitUrl?: string;
         };
+        /** @description BARU 003. Untuk deploy token (rahasia webhook): tanpa log, tanpa errorMsg, tanpa path host */
+        DeployJobStatus: {
+            jobId: string;
+            appName: string;
+            tag: string;
+            trigger: components["schemas"]["JobTrigger"];
+            status: components["schemas"]["JobStatus"];
+            terminal: boolean;
+            phase?: components["schemas"]["Phase"];
+            failureCode?: components["schemas"]["FailureCode"] | null;
+            retryable?: boolean | null;
+            hint?: string | null;
+            rolledBack: boolean;
+            artifactSha256?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+        };
     };
     responses: {
         /** @description Permintaan tidak valid */
@@ -1087,6 +1149,8 @@ export interface components {
         XAdminRequest: "true";
         /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
         AdminClientId: string;
+        /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+        WaitTimeout: number;
         /** @description Jumlah baris; default 100; maks 5000; all dibatasi byte (FR-058) */
         LogLines: string;
     };
@@ -2494,6 +2558,61 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResult"];
                 };
             };
+        };
+    };
+    deployTokenGetJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployJobStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deployTokenWaitJob: {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status saat kembali; X-Wait-Timeout true bila belum terminal */
+            200: {
+                headers: {
+                    "X-Wait-Timeout"?: "true" | "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployJobStatus"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
 }
