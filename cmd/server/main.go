@@ -30,13 +30,11 @@ import (
 )
 
 func main() {
-	// Subcommands run and exit before the server boots. "upgrade"/"update"
-	// re-run the install script to replace this binary in place.
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "upgrade", "update":
-			os.Exit(runUpgrade(os.Args[2:]))
-		}
+	// Subcommands run and exit before the server boots: "version", "upgrade"/"update"
+	// (re-run the install script to replace this binary in place). Any other argument
+	// is a usage error and never starts the server (NC-36).
+	if handled, code := dispatchArgs(os.Args[1:], os.Stdout); handled {
+		os.Exit(code)
 	}
 
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
