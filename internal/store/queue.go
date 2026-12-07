@@ -745,6 +745,41 @@ func (q *DeployQueue) ListAllHistoryPaged(limit, offset int) ([]JobRecord, error
 	return items, rows.Err()
 }
 
+// ListHistoryPagedForApps is ListAllHistoryPaged restricted to appIDs (nil = every
+// app): the history of a scoped token (003 FR-004).
+func (q *DeployQueue) ListHistoryPagedForApps(appIDs []string, limit, offset int) ([]JobRecord, error) {
+	where, args := appIDFilter("app_id", appIDs)
+	rows, err := q.db.Query(
+		`SELECT id, app_id, tag, status, trigger_type, COALESCE(retry_of_job_id, ''), COALESCE(error_msg, ''), download_bytes, download_duration_ms, download_speed_bps, created_at, updated_at
+		 FROM deploy_jobs WHERE 1 = 1`+where+` ORDER BY seq DESC LIMIT ? OFFSET ?`,
+		append(args, limit, offset)...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var items []JobRecord
+	for rows.Next() {
+		item, err := scanJobRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// CountHistoryForApps is CountAllHistory restricted to appIDs (nil = every app).
+func (q *DeployQueue) CountHistoryForApps(appIDs []string) (int, error) {
+	where, args := appIDFilter("app_id", appIDs)
+	var total int
+	if err := q.db.QueryRow(`SELECT COUNT(*) FROM deploy_jobs WHERE 1 = 1`+where, args...).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
 // CountAllHistory returns the total number of history rows across every app.
 func (q *DeployQueue) CountAllHistory() (int, error) {
 	var total int

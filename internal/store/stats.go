@@ -59,6 +59,14 @@ const statsTimeLayout = "2006-01-02 15:04:05"
 // Stats computes the dashboard data as of now for a range of 7 or 30 local days
 // ending today in loc.
 func (q *DeployQueue) Stats(now time.Time, rangeDays int, loc *time.Location) (*Stats, error) {
+	return q.StatsForApps(now, rangeDays, loc, nil)
+}
+
+// StatsForApps is Stats computed from the jobs and apps of appIDs only (nil = every
+// app): the dashboard of a scoped token, whose aggregates must not count other apps
+// (003 FR-004).
+func (q *DeployQueue) StatsForApps(now time.Time, rangeDays int, loc *time.Location, appIDs []string) (*Stats, error) {
+	jobWhere, jobArgs := appIDFilter("app_id", appIDs)
 	if rangeDays != 7 && rangeDays != 30 {
 		return nil, ErrInvalidStatsRange
 	}
@@ -91,8 +99,8 @@ func (q *DeployQueue) Stats(now time.Time, rangeDays int, loc *time.Location) (*
 	}
 
 	rows, err := q.db.Query(
-		`SELECT status, created_at, updated_at, rolled_back FROM deploy_jobs WHERE created_at >= ? OR updated_at >= ?`,
-		scanFrom.UTC().Format(statsTimeLayout), scanFrom.UTC().Format(statsTimeLayout),
+		`SELECT status, created_at, updated_at, rolled_back FROM deploy_jobs WHERE (created_at >= ? OR updated_at >= ?)`+jobWhere,
+		append([]any{scanFrom.UTC().Format(statsTimeLayout), scanFrom.UTC().Format(statsTimeLayout)}, jobArgs...)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("stats: scan jobs: %w", err)
@@ -175,7 +183,7 @@ func (q *DeployQueue) Stats(now time.Time, rangeDays int, loc *time.Location) (*
 	s.SuccessRate.Rate = ratio(curOK, curOK+curFail)
 	s.SuccessRate.PreviousRate = ratio(prevOK, prevOK+prevFail)
 
-	sum, err := q.Summary()
+	sum, err := q.SummaryForApps(appIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +192,7 @@ func (q *DeployQueue) Stats(now time.Time, rangeDays int, loc *time.Location) (*
 
 	recent, err := q.db.Query(
 		`SELECT id, app_id, tag, status, trigger_type, COALESCE(retry_of_job_id, ''), COALESCE(error_msg, ''), download_bytes, download_duration_ms, download_speed_bps, created_at, updated_at, rolled_back
-		 FROM deploy_jobs ORDER BY seq DESC LIMIT 10`,
+		 FROM deploy_jobs WHERE 1 = 1`+jobWhere+` ORDER BY seq DESC LIMIT 10`, jobArgs...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("stats: recent jobs: %w", err)
@@ -214,14 +222,21 @@ type Summary struct {
 // Summary computes the apps and active fields of GET /stats. The summary topic uses this
 // same function, so the header and the dashboard never disagree.
 func (q *DeployQueue) Summary() (Summary, error) {
+	return q.SummaryForApps(nil)
+}
+
+// SummaryForApps is Summary counted over appIDs only (nil = every app).
+func (q *DeployQueue) SummaryForApps(appIDs []string) (Summary, error) {
 	var s Summary
 	var enabled sql.NullInt64
-	if err := q.db.QueryRow(`SELECT COUNT(*), SUM(enabled) FROM apps`).Scan(&s.AppsTotal, &enabled); err != nil {
+	appWhere, appArgs := appIDFilter("id", appIDs)
+	if err := q.db.QueryRow(`SELECT COUNT(*), SUM(enabled) FROM apps WHERE 1 = 1`+appWhere, appArgs...).Scan(&s.AppsTotal, &enabled); err != nil {
 		return Summary{}, fmt.Errorf("stats: count apps: %w", err)
 	}
 	s.AppsEnabled = int(enabled.Int64)
+	jobWhere, jobArgs := appIDFilter("app_id", appIDs)
 	if err := q.db.QueryRow(
-		`SELECT COALESCE(SUM(status IN ('in_progress', 'cancel_requested')), 0), COALESCE(SUM(status = 'pending'), 0) FROM deploy_jobs WHERE status IN ('pending', 'in_progress', 'cancel_requested')`,
+		`SELECT COALESCE(SUM(status IN ('in_progress', 'cancel_requested')), 0), COALESCE(SUM(status = 'pending'), 0) FROM deploy_jobs WHERE status IN ('pending', 'in_progress', 'cancel_requested')`+jobWhere, jobArgs...,
 	).Scan(&s.Running, &s.Queued); err != nil {
 		return Summary{}, fmt.Errorf("stats: count active jobs: %w", err)
 	}

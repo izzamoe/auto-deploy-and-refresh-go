@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"strconv"
@@ -214,6 +215,30 @@ func (h *AdminAPIHandler) getAppOr404(c *app.RequestContext, id string) (*store.
 		return nil, false
 	}
 	return found, true
+}
+
+// scopedAppFilter returns the app ids a request may see in a list: nil for a session,
+// a legacy_full token or a scoped token of every app ("*"); otherwise the token's app
+// ids (003 FR-004).
+func scopedAppFilter(c *app.RequestContext) []string {
+	p, ok := auth.PrincipalFrom(c)
+	if !ok || p.AllApps() {
+		return nil
+	}
+	ids := make([]string, 0, len(p.AppIDs))
+	for _, id := range p.AppIDs {
+		if id != "*" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// principalAllowsApp reports whether the request's principal may see app id; a scoped
+// token gets "not found" for any other app, exactly like for an app that does not exist.
+func principalAllowsApp(c *app.RequestContext, id string) bool {
+	p, ok := auth.PrincipalFrom(c)
+	return !ok || p.AllowsApp(id)
 }
 
 func isAdminAPINotFoundError(err error) bool {
@@ -471,6 +496,9 @@ func (h *AdminAPIHandler) ListAppsHertz(ctx context.Context, c *app.RequestConte
 
 	resp := make([]adminAPIAppResponse, 0, len(apps))
 	for i := range apps {
+		if !principalAllowsApp(c, apps[i].ID) {
+			continue // FR-004: a scoped token lists only the apps of its grant
+		}
 		if h.tracker != nil {
 			if snapshot, ok := activeSnapshotForApp(h.tracker, apps[i]); ok {
 				apps[i].LiveProgress = snapshot
@@ -812,6 +840,10 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 	page, pageSize, offset := parseHistoryPaging(c)
 
 	if appID := c.Query("appId"); appID != "" {
+		if !principalAllowsApp(c, appID) {
+			writeAdminAPIErrorHertz(c, consts.StatusNotFound, "App not found")
+			return
+		}
 		app, ok := h.getAppOr404(c, appID)
 		if !ok {
 			return
@@ -846,12 +878,13 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 		appsByID[apps[i].ID] = &apps[i]
 	}
 
-	total, err := h.queue.CountAllHistory()
+	visible := scopedAppFilter(c) // nil: every app
+	total, err := h.queue.CountHistoryForApps(visible)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to list history")
 		return
 	}
-	jobs, err := h.queue.ListAllHistoryPaged(pageSize, offset)
+	jobs, err := h.queue.ListHistoryPagedForApps(visible, pageSize, offset)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to list history")
 		return
@@ -1024,6 +1057,21 @@ func writeAdminAPIValidationErrorHertz(c *app.RequestContext, errs []string) {
 // completed (used to review why a deploy failed its health check).
 func (h *AdminAPIHandler) JobLogsHertz(ctx context.Context, c *app.RequestContext) {
 	jobID := c.Param("job_id")
+	// NC-11: the job must exist and belong to an app the principal may see (a scoped
+	// token of another app gets the same 404 as an unknown job).
+	job, err := h.queue.GetJob(jobID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
+			return
+		}
+		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load job logs")
+		return
+	}
+	if !principalAllowsApp(c, job.AppID) {
+		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
+		return
+	}
 	logText, err := h.queue.GetJobLog(jobID)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load job logs")

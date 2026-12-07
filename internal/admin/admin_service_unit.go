@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/events"
 	"github.com/izzamoe/auto-deploy/internal/store"
@@ -112,6 +113,9 @@ func (h *ServiceUnitAdminHandler) LiveLogsHertz(ctx context.Context, c *app.Requ
 		return
 	}
 	lines := parseLogLinesParam(c)
+	if p, ok := auth.PrincipalFrom(c); ok && p.IsScoped() && lines == 0 {
+		lines = maxLiveLogLines // a scoped token never reads the whole journal (NC-13)
+	}
 	logText, truncated := deploy.CaptureServiceLogsBounded(appRecord.ServiceName, lines, store.MaxLiveLogBytes)
 	c.JSON(consts.StatusOK, map[string]any{"log": logText, "truncated": truncated})
 }

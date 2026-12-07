@@ -87,7 +87,8 @@ func (h *AdminAPIHandler) GetStatsHertz(ctx context.Context, c *app.RequestConte
 		return
 	}
 
-	st, err := h.queue.Stats(h.now(), days, loc)
+	// FR-004: a scoped token's dashboard is computed from the apps of its grant only.
+	st, err := h.queue.StatsForApps(h.now(), days, loc, scopedAppFilter(c))
 	if err != nil {
 		logHandlerError(c, "stats failed", err)
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to compute statistics")
