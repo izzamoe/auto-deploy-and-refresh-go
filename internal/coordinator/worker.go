@@ -247,6 +247,12 @@ func (c *Coordinator) schedule(ctx context.Context) {
 		for i := range apps {
 			app := apps[i]
 			if !app.Enabled {
+				// 003 NC-20: its pending jobs would otherwise stay pending forever.
+				if ids, err := c.q.CancelPendingOfDisabledApp(app.ID); err != nil {
+					slog.Error("coordinator: end pending jobs of a disabled app failed", "app", app.ID, "err", err)
+				} else if len(ids) > 0 {
+					slog.Info("coordinator: pending jobs of a disabled app canceled", "app", app.ID, "jobs", len(ids))
+				}
 				continue
 			}
 

@@ -172,6 +172,47 @@ func (q *DeployQueue) CanceledPendingSQL() string {
 	return ""
 }
 
+// CancelPendingOfDisabledApp ends every pending job of a disabled app (003 NC-20, FR-062):
+// status canceled, failure code app_disabled, phase queued; each ended job is reported to
+// the observers. A database without the 003 columns gets the v1 columns only. Call it
+// outside a transaction.
+func (q *DeployQueue) CancelPendingOfDisabledApp(appID string) ([]string, error) {
+	extra := q.cols().finishedAt()
+	if c := q.cols(); c.v1 && c.v2 {
+		extra += ", failure_code = 'app_disabled', phase_at_end = 'queued'"
+	}
+	rows, err := q.db.Query(
+		`UPDATE deploy_jobs SET status = 'canceled', error_msg = 'canceled: the app is disabled', updated_at = CURRENT_TIMESTAMP`+extra+`
+		  WHERE app_id = ? AND status = 'pending' RETURNING id, tag, trigger_type`, appID)
+	if err != nil {
+		return nil, fmt.Errorf("deploy_queue: cancel pending of a disabled app: %w", err)
+	}
+	var ended []JobTransition
+	for rows.Next() {
+		t := JobTransition{Kind: JobFinished, AppID: appID, Status: "canceled", PreviousStatus: "pending"}
+		if err := rows.Scan(&t.JobID, &t.Tag, &t.Trigger); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ended = append(ended, t)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if len(ended) == 0 {
+		return nil, nil
+	}
+	q.InvalidateActiveJobsCache()
+	ids := make([]string, 0, len(ended))
+	for _, t := range ended {
+		ids = append(ids, t.JobID)
+		if q.observing() {
+			q.notify(t)
+		}
+	}
+	return ids, nil
+}
+
 // JobDetail is a job row with the 003 columns (FR-024, FR-027).
 type JobDetail struct {
 	JobRecord

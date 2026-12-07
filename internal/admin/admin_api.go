@@ -783,6 +783,13 @@ func (h *AdminAPIHandler) ToggleAppHertz(ctx context.Context, c *app.RequestCont
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to update app status")
 		return
 	}
+	if !enabled {
+		// 003 NC-20 (FR-062): the app's pending jobs end canceled/app_disabled now (the
+		// scheduler would also end them on its next pass).
+		if _, err := h.queue.CancelPendingOfDisabledApp(id); err != nil {
+			logHandlerError(c, "end pending jobs of a disabled app failed", err)
+		}
+	}
 	updated, err := h.store.Get(id)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load updated app")
