@@ -186,12 +186,23 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	githubClient := github.NewClient(serviceCfg.GitHubToken)
-	coord := coordinator.NewCoordinator(appStore, q, func(app *store.App, jobID, tag string) (store.DownloadSummary, error) {
-		return deploy.DeployArtifactContext(ctx, app, jobID, tag, tracker, dlClient, cancelService, githubClient)
-	}, tracker)
-	coord.SetLogCapturer(deploy.CaptureServiceLogsSince)
-	coord.SetEventSink(adminEventHub) // job_status after every terminal MarkDone (events-ws.md 3.4)
-	coord.Start(ctx)
+	githubConfigStore, err := store.NewGitHubConfigStore(db)
+	if err != nil {
+		slog.Error("github config store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	coord, githubConfigHandler := startDeployPipeline(ctx, deployWiring{
+		Apps: appStore, Queue: q, Tracker: tracker,
+		Runner: func(app *store.App, jobID, tag string) (store.DownloadSummary, error) {
+			return deploy.DeployArtifactContext(ctx, app, jobID, tag, tracker, dlClient, cancelService, githubClient)
+		},
+		GitHub: githubClient, GitHubConfig: githubConfigStore, EnvGitHubToken: serviceCfg.GitHubToken,
+		Configure: func(c *coordinator.Coordinator) {
+			c.SetLogCapturer(deploy.CaptureServiceLogsSince)
+			c.SetEventSink(adminEventHub) // job_status after every terminal MarkDone (events-ws.md 3.4)
+		},
+	})
 	telegramConfigStore, err := store.NewTelegramConfigStore(db)
 	if err != nil {
 		slog.Error("telegram config store init failed", "err", err)
@@ -271,16 +282,6 @@ func main() {
 	accountHandler := admin.NewAccountHandler(adminUsers, sessionMgr, filepath.Join(filepath.Dir(serviceCfg.QueueDBPath), store.InitialAdminPasswordFile))
 	releasesHandler := admin.NewReleasesHandler(appStore, githubClient)
 	releasesHandler.SetDeployQueue(q) // a new job of an app expires its cached releases (T047)
-	githubConfigStore, err := store.NewGitHubConfigStore(db)
-	if err != nil {
-		slog.Error("github config store init failed", "err", err)
-		db.Close()
-		os.Exit(1)
-	}
-	githubConfigHandler := admin.NewGitHubConfigHandler(githubConfigStore, githubClient, serviceCfg.GitHubToken)
-	if err := githubConfigHandler.Reload(); err != nil {
-		slog.Warn("github config reload failed", "err", err)
-	}
 	appEnvStore, err := store.NewAppEnvStore(db)
 	if err != nil {
 		slog.Error("app env store init failed", "err", err)
