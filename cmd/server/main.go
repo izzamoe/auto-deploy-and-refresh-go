@@ -186,6 +186,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	githubClient := github.NewClient(serviceCfg.GitHubToken)
+	deploy.SetArtifactWait(serviceCfg.ArtifactWait) // ARTIFACT_WAIT_SEC (003 FR-067, Q20)
 	githubConfigStore, err := store.NewGitHubConfigStore(db)
 	if err != nil {
 		slog.Error("github config store init failed", "err", err)
@@ -195,7 +196,12 @@ func main() {
 	coord, githubConfigHandler := startDeployPipeline(ctx, deployWiring{
 		Apps: appStore, Queue: q, Tracker: tracker,
 		Runner: func(app *store.App, jobID, tag string) (store.DownloadSummary, error) {
-			return deploy.DeployArtifactContext(ctx, app, jobID, tag, tracker, dlClient, cancelService, githubClient)
+			// 003 FR-067: the trigger decides whether a missing asset is waited for.
+			runCtx := ctx
+			if job, err := q.GetJob(jobID); err == nil && job != nil {
+				runCtx = deploy.WithTrigger(ctx, job.Trigger)
+			}
+			return deploy.DeployArtifactContext(runCtx, app, jobID, tag, tracker, dlClient, cancelService, githubClient)
 		},
 		GitHub: githubClient, GitHubConfig: githubConfigStore, EnvGitHubToken: serviceCfg.GitHubToken,
 		Configure: func(c *coordinator.Coordinator) {

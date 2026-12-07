@@ -384,13 +384,33 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	}
 
 	downloadCtx, stopDownloadCancelWatcher := deployDownloadContext(parent, jobID, control)
-	url, headers, err := resolveArtifactDownload(downloadCtx, resolver, app.GithubRepo, tag, app.ArtifactName)
-	if err != nil {
-		stopDownloadCancelWatcher()
-		tracker.Fail(app.ID)
-		return store.DownloadSummary{}, WithFailureCode(classifyFetch(err), fmt.Errorf("resolve artifact download: %w", err))
+	var summary store.DownloadSummary
+	var err error
+	// FR-067: a webhook deploy waits (bounded) for an asset that is still being uploaded.
+	for waited := time.Duration(0); ; waited += artifactWaitInterval {
+		var url string
+		var headers map[string]string
+		url, headers, err = resolveArtifactDownload(downloadCtx, resolver, app.GithubRepo, tag, app.ArtifactName)
+		if err != nil {
+			err = WithFailureCode(classifyFetch(err), fmt.Errorf("resolve artifact download: %w", err))
+		} else {
+			summary, err = downloadBinaryContext(downloadCtx, url, tmpPath, tracker, app.ID, client, headers, maxArtifactBytes)
+		}
+		if err == nil || !waitsForAsset(downloadCtx, resolver, app.GithubRepo, tag, app.ArtifactName, err, waited) {
+			break
+		}
+		slog.Info("release asset not uploaded yet; waiting", "job_id", jobID, "app", app.ID, "tag", tag, "waited", waited)
+		if werr := artifactWaitSleep(downloadCtx, artifactWaitInterval); werr != nil {
+			err = werr // canceled or shutting down while waiting
+			break
+		}
+		if control != nil {
+			if requested, cerr := control.IsCancelRequested(jobID); cerr == nil && requested {
+				err = context.Canceled
+				break
+			}
+		}
 	}
-	summary, err := downloadBinaryContext(downloadCtx, url, tmpPath, tracker, app.ID, client, headers, maxArtifactBytes)
 	stopDownloadCancelWatcher()
 	if err != nil {
 		if errors.Is(err, context.Canceled) && control != nil {

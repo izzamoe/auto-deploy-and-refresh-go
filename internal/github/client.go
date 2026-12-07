@@ -54,6 +54,10 @@ func (e *assetNotFoundError) Error() string {
 // HTTPStatus reports a missing asset as 404.
 func (e *assetNotFoundError) HTTPStatus() int { return http.StatusNotFound }
 
+// AssetMissing tells the deploy that the release exists and only the asset is missing
+// (it may still be uploading, 003 FR-067).
+func (e *assetNotFoundError) AssetMissing() bool { return true }
+
 // Release is a reduced view of a GitHub release: only the fields callers need.
 type Release struct {
 	TagName string
