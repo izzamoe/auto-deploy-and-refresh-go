@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -122,7 +123,8 @@ func TestTelegramConfigSaveMasksBotTokenOnGet(t *testing.T) {
 	if saved.Config.BotToken == "123456:ABC-DEF-TOKEN" {
 		t.Fatal("bot token was returned unmasked after save")
 	}
-	if saved.Config.BotToken != "****************OKEN" {
+	// NC-35 (HANDOFF §6c.1): fixed marker + fingerprint, no length or last characters.
+	if saved.Config.BotToken != wantMask("123456:ABC-DEF-TOKEN") || strings.Contains(saved.Config.BotToken, "OKEN") {
 		t.Fatalf("unexpected masked token: %q", saved.Config.BotToken)
 	}
 
@@ -274,10 +276,11 @@ func TestMaskBotToken(t *testing.T) {
 		in   string
 		want string
 	}{
+		// NC-35 (HANDOFF §6c.1): fixed marker + fingerprint, whatever the length.
 		{"", ""},
-		{"abcd", "****"},
-		{"abc", "***"},
-		{"123456:ABC-DEF-TOKEN", "****************OKEN"},
+		{"abcd", wantMask("abcd")},
+		{"abc", wantMask("abc")},
+		{"123456:ABC-DEF-TOKEN", wantMask("123456:ABC-DEF-TOKEN")},
 	}
 	for _, tc := range cases {
 		if got := maskBotToken(tc.in); got != tc.want {

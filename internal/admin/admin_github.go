@@ -80,7 +80,7 @@ func tokenSource(storedToken, envToken string) string {
 }
 
 type githubConfigResponse struct {
-	// Token is the masked effective token (all but the last 4 chars hidden),
+	// Token is the masked effective token (fixed marker + fingerprint, NC-35),
 	// never the raw secret.
 	Token    string `json:"token"`
 	HasToken bool   `json:"hasToken"`
@@ -139,7 +139,7 @@ func (h *GitHubConfigHandler) SaveGitHubConfigHertz(ctx context.Context, c *app.
 	}
 
 	token := strings.TrimSpace(body.Token)
-	if token == "" || token == maskBotToken(current.Token) || token == maskBotToken(h.envToken) {
+	if token == "" || isMaskOf(token, current.Token) || isMaskOf(token, h.envToken) {
 		token = current.Token
 	}
 	if body.Clear || body.ClearToken {

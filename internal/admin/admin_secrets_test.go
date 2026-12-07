@@ -41,8 +41,10 @@ func TestTelegram_GetNeverReturnsTheFullAppHash(t *testing.T) {
 	if got.AppHash == "0123456789abcdef0123456789abcdef" || strings.Contains(got.AppHash, "0123456789abcdef0123") {
 		t.Fatalf("B27: GET /telegram returned the app hash: %q", got.AppHash)
 	}
-	if !strings.HasSuffix(got.AppHash, "cdef") || strings.Trim(got.AppHash[:len(got.AppHash)-4], "*") != "" {
-		t.Errorf("app hash mask = %q, want asterisks + the last 4 characters", got.AppHash)
+	// NC-35 (HANDOFF §6c.1): the mask is a fixed marker + fingerprint, not asterisks + the
+	// last 4 characters.
+	if got.AppHash != wantMask("0123456789abcdef0123456789abcdef") || strings.HasSuffix(got.AppHash, "cdef") {
+		t.Errorf("app hash mask = %q, want the fixed marker + fingerprint", got.AppHash)
 	}
 }
 
