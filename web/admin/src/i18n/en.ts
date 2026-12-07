@@ -8,6 +8,7 @@ import { enAudit } from "./en/audit";
 import { enApps } from "./en/apps";
 import { enCore } from "./en/core";
 import { enDashboard } from "./en/dashboard";
+import { enErrors003 } from "./en/errors003";
 import { enForm } from "./en/form";
 import { enHistory } from "./en/history";
 import { enLogin } from "./en/login";
@@ -31,4 +32,5 @@ export const en: Record<MessageKey, string> = {
   ...enNotifications,
   ...enPassword,
   ...enAudit,
+  ...enErrors003,
 };
