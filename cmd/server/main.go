@@ -451,11 +451,15 @@ func (r queueSelfDeployResolver) MarkSelfDeploySucceeded(jobID string) error {
 	return r.q.MarkDone(jobID, true, "", nil)
 }
 
+// MarkSelfDeployRolledBack settles a self-deploy the guard rolled back (the new binary did
+// not start) with ONE terminal update carrying rolled_back, the failure code and the phase
+// (003 NC-15, NC-19): observers never see it finished without its rollback flag.
 func (r queueSelfDeployResolver) MarkSelfDeployRolledBack(jobID, message string) error {
-	if err := r.q.MarkDone(jobID, false, message, nil); err != nil {
-		return err
-	}
-	return r.q.MarkRolledBack(jobID)
+	_, err := r.q.MarkTerminal(store.TerminalUpdate{
+		ID: jobID, Status: "failed", ErrorMsg: message,
+		FailureCode: deploy.FailRestartFailed, PhaseAtEnd: "restarting", RolledBack: true,
+	})
+	return err
 }
 
 // sweepIdempotency removes Idempotency-Key answers older than 24 h, hourly (003 FR-029a, Q15).

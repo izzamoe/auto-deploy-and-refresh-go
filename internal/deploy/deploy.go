@@ -539,15 +539,18 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 			}
 			var guardErr *selfGuardError
 			if errors.As(err, &guardErr) {
-				// Nothing was restarted: just put the previous binary back.
+				// Nothing was restarted: just put the previous binary back. The new binary
+				// was installed, so that restore is a rollback (003 NC-19): rolled_back = 1
+				// via store.ErrRolledBack; the service could not be restarted safely
+				// (restart_failed); a failed restore is rollback_failed.
 				tracker.Fail(app.ID)
 				if !backupCreated {
-					return summary, err
+					return summary, WithFailureCode(FailRollbackUnavail, err)
 				}
 				if restoreErr := restoreBackup(backupPath, app.BinaryPath); restoreErr != nil {
-					return summary, fmt.Errorf("%w; restoring the previous binary failed: %v", err, restoreErr)
+					return summary, WithFailureCode(FailRollbackFailed, fmt.Errorf("%w; restoring the previous binary failed: %v", err, restoreErr))
 				}
-				return summary, fmt.Errorf("%w; the previous binary was restored", err)
+				return summary, WithFailureCode(FailRestartFailed, fmt.Errorf("%w; the previous binary was restored: %w", err, store.ErrRolledBack))
 			}
 			return summary, rollbackInstalled(app, tracker, backupPath, backupCreated, WithFailureCode(FailRestartFailed, err))
 		}
