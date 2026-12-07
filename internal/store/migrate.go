@@ -41,28 +41,8 @@ var v2Columns = []columnAdd{
 // v2Statements are the new phase-1 tables and indexes (data-model §1.2-§1.4).
 var v2Statements = []string{
 	appEnvFlagsDDL, // env_flags_store.go (one definition for Migrate and the store)
-	`CREATE TABLE IF NOT EXISTS audit_log (
-		id            INTEGER PRIMARY KEY AUTOINCREMENT,
-		at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		actor_kind    TEXT NOT NULL,
-		user_id       TEXT NOT NULL DEFAULT '',
-		token_id      TEXT NOT NULL DEFAULT '',
-		token_name    TEXT NOT NULL DEFAULT '',
-		agent_name    TEXT NOT NULL DEFAULT '',
-		agent_session TEXT NOT NULL DEFAULT '',
-		event         TEXT NOT NULL,
-		app_id        TEXT NOT NULL DEFAULT '',
-		target        TEXT NOT NULL DEFAULT '',
-		params_json   TEXT NOT NULL DEFAULT '{}',
-		outcome       TEXT NOT NULL,
-		failure_code  TEXT NOT NULL DEFAULT '',
-		request_id    TEXT NOT NULL DEFAULT '',
-		ip            TEXT NOT NULL DEFAULT '',
-		proposal_id   TEXT NOT NULL DEFAULT ''
-	)`,
-	`CREATE INDEX IF NOT EXISTS idx_audit_log_at ON audit_log(at)`,
-	`CREATE INDEX IF NOT EXISTS idx_audit_log_app_at ON audit_log(app_id, at)`,
-	`CREATE INDEX IF NOT EXISTS idx_audit_log_token_at ON audit_log(token_id, at)`,
+	auditLogDDL, // audit_store.go (one definition for Migrate and the store)
+	auditLogIndexes[0], auditLogIndexes[1], auditLogIndexes[2],
 	`CREATE TABLE IF NOT EXISTS idempotency_keys (
 		scope_key      TEXT NOT NULL,
 		idem_key       TEXT NOT NULL,
