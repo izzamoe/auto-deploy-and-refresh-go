@@ -100,7 +100,7 @@ export interface paths {
         /** Daftar token API (BARU, FR-014); hanya sesi cookie */
         get: operations["listApiTokens"];
         put?: never;
-        /** Buat token API; nilai penuh dikembalikan sekali */
+        /** Buat token API; nilai penuh dikembalikan sekali. 003 DIPERLUAS: scopes, appIds, expiresInDays -> token scoped (FR-001, FR-006). Tanpa scopes -> token legacy_full selama LEGACY_TOKEN_CREATE tidak false (default true di rilis ini); bila false -> 400 validation_failed dengan errors[].code scopes_required. Body ketat (field tak dikenal -> 400). */
         post: operations["createApiToken"];
         delete?: never;
         options?: never;
@@ -636,10 +636,29 @@ export interface components {
             lastUsedAt?: string | null;
             /** Format: date-time */
             revokedAt?: string | null;
+            kind?: components["schemas"]["TokenKind"];
+            /** @description 003: kosong untuk legacy_full (semua akses, perilaku v1.18.0) */
+            scopes?: components["schemas"]["Scope"][];
+            /** @description 003: id app atau * untuk semua */
+            appIds?: string[];
+            /**
+             * Format: date-time
+             * @description 003: null untuk legacy_full
+             */
+            expiresAt?: string | null;
         };
         ApiTokenCreated: components["schemas"]["ApiToken"] & {
             /** @description Nilai penuh adt_...; hanya ditampilkan sekali */
             token: string;
+            apiToken?: components["schemas"]["ApiToken"];
+        };
+        ApiTokenCreateRequest: {
+            name: string;
+            scopes?: components["schemas"]["Scope"][];
+            /** @description Wajib bersama scopes; id app yang ada atau * untuk semua */
+            appIds?: string[];
+            /** @description Default 30 bila tidak dikirim */
+            expiresInDays?: number;
         };
         /**
          * @description Enum dikonfirmasi eksekutor dari internal/store/queue.go (data-model.md 0)
@@ -1204,9 +1223,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    name: string;
-                };
+                "application/json": components["schemas"]["ApiTokenCreateRequest"];
             };
         };
         responses: {

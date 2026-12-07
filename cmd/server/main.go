@@ -242,6 +242,11 @@ func main() {
 		ClientIP: clientIPs,
 	})
 	tokensHandler := admin.NewTokensHandler(apiTokens)
+	tokensHandler.SetLegacyCreate(serviceCfg.LegacyTokenCreate)
+	tokensHandler.SetAppLookup(func(id string) bool { _, err := appStore.Get(id); return err == nil })
+	if serviceCfg.LegacyTokenCreate {
+		slog.Warn("LEGACY_TOKEN_CREATE is on: POST /tokens without scopes still creates a full-access legacy token; set LEGACY_TOKEN_CREATE=false to require scoped tokens")
+	}
 	adminEventHub.SetTokenChecker(tokensHandler) // 4401 when a socket's API token is revoked (T089 CR-4)
 	accountHandler := admin.NewAccountHandler(adminUsers, sessionMgr, filepath.Join(filepath.Dir(serviceCfg.QueueDBPath), store.InitialAdminPasswordFile))
 	releasesHandler := admin.NewReleasesHandler(appStore, githubClient)

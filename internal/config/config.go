@@ -35,6 +35,10 @@ type ServiceConfig struct {
 	// realtime service topic (specs/002 Q-3=A): SERVICE_WATCH_INTERVAL, a Go duration
 	// ("5s") or whole seconds ("5"); default 5 s, kept within 2 s..60 s.
 	ServiceWatchInterval time.Duration
+	// LegacyTokenCreate (LEGACY_TOKEN_CREATE, default true in this release): POST /tokens
+	// without scopes still creates a legacy_full token (v1.18.0 behaviour, 003 HANDOFF
+	// §6b.3). false: a new token must carry scopes (400 scopes_required).
+	LegacyTokenCreate bool
 }
 
 // Bounds of SERVICE_WATCH_INTERVAL (data-model.md "ServiceWatcher").
@@ -84,6 +88,11 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		return nil, err
 	}
 
+	legacyTokenCreate, err := parseBoolEnv("LEGACY_TOKEN_CREATE", true)
+	if err != nil {
+		return nil, err
+	}
+
 	watchInterval, err := ParseServiceWatchInterval(os.Getenv("SERVICE_WATCH_INTERVAL"))
 	if err != nil {
 		if !lenientWatch {
@@ -105,6 +114,7 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		TrustedProxyCIDRs: trusted,
 
 		ServiceWatchInterval: watchInterval,
+		LegacyTokenCreate:    legacyTokenCreate,
 	}, nil
 }
 
