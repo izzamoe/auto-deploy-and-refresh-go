@@ -82,6 +82,28 @@ var v2Statements = []string{
 	`CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at)`,
 }
 
+// ensureColumns adds the v2 columns of one table that are still missing, with the
+// exact definitions of migration v2 (single source). Stores call it from their
+// constructors so they also work on a database that Migrate has not touched (tests,
+// and the start order of main, where some stores are built before Migrate); Migrate
+// itself then finds the columns present (addColumnIfMissing is idempotent).
+func ensureColumns(db *sql.DB, table string) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // no-op after Commit
+	for _, c := range v2Columns {
+		if c.table != table {
+			continue
+		}
+		if err := addColumnIfMissing(tx, c.table, c.column, c.definition); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // migrateV2AgentNative is expand-only: ADD COLUMN and CREATE ... IF NOT EXISTS, no
 // DROP/RENAME/CHECK (data-model §0). New timestamps are written by the stores as
 // SQLite "YYYY-MM-DD HH:MM:SS" UTC (LV-10).
