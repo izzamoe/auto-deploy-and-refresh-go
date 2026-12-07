@@ -90,6 +90,11 @@ type AdminEventHub struct {
 	apps atomic.Pointer[store.AppStore]
 	// summary publishes topic summary when its state changes (SetDeployQueue).
 	summary atomic.Pointer[events.Summary]
+	// queue computes the summary of a restricted (scoped-token) socket from its apps only
+	// (003 R-C5); restrictedSummary is the last per-app-set summary published.
+	queue               atomic.Pointer[store.DeployQueue]
+	restrictedSummaryMu sync.Mutex
+	restrictedSummary   map[string]events.SummaryState
 	// statsClock publishes stats.changed{window} while topic stats has subscribers.
 	statsClock atomic.Pointer[events.StatsClock]
 	// svc is the shared systemd watcher of topic service (Q-3=A), created on first use
@@ -337,7 +342,7 @@ func (h *AdminEventHub) Broadcast(event AdminEvent) {
 func (h *AdminEventHub) PublishProgress(snapshot progress.ProgressSnapshot) {
 	h.Broadcast(AdminEvent{Type: adminEventTypeProgress, AppID: snapshot.AppID, JobID: snapshot.JobID, Payload: progressEventFrame(snapshot)})
 	// Protocol 3: only to sockets subscribed to jobs with progress on (FR-015).
-	h.bus.PublishProgress(snapshot.JobID, func() []byte {
+	h.bus.PublishProgressForApp(snapshot.JobID, snapshot.AppID, func() []byte {
 		raw, err := h.encodeEvent(AdminEvent{Protocol: adminEventProtocolV3, Type: adminEventTypeProgress, AppID: snapshot.AppID, JobID: snapshot.JobID, Payload: progressEventFrame(snapshot)})
 		if err != nil {
 			return nil
@@ -409,9 +414,17 @@ type adminEventSnapshotJob struct {
 // snapshotJobs lists the ACTIVE deployments only: entries that reached a terminal
 // phase are not re-sent (FR-033).
 func (h *AdminEventHub) snapshotJobs() []adminEventSnapshotJob {
+	return h.snapshotJobsFor(events.Principal{})
+}
+
+// snapshotJobsFor is snapshotJobs limited to the apps the principal may see (003 R-C5).
+func (h *AdminEventHub) snapshotJobsFor(p events.Principal) []adminEventSnapshotJob {
 	jobs := make([]adminEventSnapshotJob, 0)
 	for _, snap := range h.snapshotAll() {
 		if snap.Phase == progress.ProgressStageSucceeded || snap.Phase == progress.ProgressStageFailed {
+			continue
+		}
+		if !p.AllowsApp(snap.AppID) {
 			continue
 		}
 		jobs = append(jobs, adminEventSnapshotJob{
@@ -548,6 +561,15 @@ func (h *AdminEventHub) EventsWebSocketHertz(ctx context.Context, c *app.Request
 	var principal events.Principal
 	if p, ok := auth.PrincipalFrom(c); ok {
 		principal = events.Principal{Kind: p.Kind, UserID: p.UserID, SessionID: p.SessionID}
+		if p.IsScoped() && !p.AllApps() {
+			// 003 FR-005: the socket sees the events of the token's apps only.
+			principal.AppIDs = make([]string, 0, len(p.AppIDs))
+			for _, id := range p.AppIDs {
+				if id != "*" {
+					principal.AppIDs = append(principal.AppIDs, id)
+				}
+			}
+		}
 		switch p.Kind {
 		case auth.KindSession:
 			sess = &eventSession{sessionID: p.SessionID, userID: p.UserID, tokenVersion: p.TokenVersion, expiresAt: p.ExpiresAt}
@@ -1082,7 +1104,7 @@ func (vc *v3Conn) subscribe(op events.Op) bool {
 	}
 	topics := make([]adminEventSubscribedTopic, 0, len(res.Accepted))
 	for _, s := range res.Accepted {
-		topics = append(topics, adminEventSubscribedTopic{Name: s.Topic, State: vc.h.topicState(s.Topic)})
+		topics = append(topics, adminEventSubscribedTopic{Name: s.Topic, State: vc.h.topicState(vc.client.Principal, s.Topic)})
 	}
 	if !vc.writeFrame(adminEventTypeSubscribed, adminEventSubscribedPayload{Ref: op.Ref, Topics: topics}) {
 		return false
@@ -1177,9 +1199,17 @@ func (vc *v3Conn) replayedLogs(payload []byte) bool {
 // topicState is the state a subscribed ack carries for the topic (events-ws.v3.md
 // section 3): summary and service; nil for the others. It is computed after the bus
 // subscription, so every later event of the topic is at least as new as this state.
-func (h *AdminEventHub) topicState(t events.Topic) any {
+func (h *AdminEventHub) topicState(p events.Principal, t events.Topic) any {
 	switch t {
 	case events.TopicSummary:
+		if p.Restricted() {
+			st, err := h.summaryForApps(p.AppIDs)
+			if err != nil {
+				slog.Warn("events: summary state failed", "err", err)
+				return nil
+			}
+			return st
+		}
 		s := h.summary.Load()
 		if s == nil {
 			return nil
@@ -1195,7 +1225,17 @@ func (h *AdminEventHub) topicState(t events.Topic) any {
 		if w == nil {
 			return events.ServiceAckState(nil, h.now())
 		}
-		return events.ServiceAckState(w.Snapshot(), h.now())
+		snap := w.Snapshot()
+		if p.Restricted() {
+			own := make(map[string]string, len(p.AppIDs))
+			for id, st := range snap {
+				if p.AllowsApp(id) {
+					own[id] = st
+				}
+			}
+			snap = own
+		}
+		return events.ServiceAckState(snap, h.now())
 	}
 	return nil
 }
@@ -1205,7 +1245,7 @@ func (h *AdminEventHub) topicState(t events.Topic) any {
 func (vc *v3Conn) writeSnapshot() bool {
 	raw, err := json.Marshal(adminEventV3{
 		Protocol: adminEventProtocolV3, ID: vc.h.newEventID(), Topic: string(events.TopicJobs), Type: adminEventTypeSnapshot,
-		Timestamp: vc.h.now().UTC(), Payload: adminEventSnapshotPayload{Jobs: vc.h.snapshotJobs()},
+		Timestamp: vc.h.now().UTC(), Payload: adminEventSnapshotPayload{Jobs: vc.h.snapshotJobsFor(vc.client.Principal)},
 	})
 	if err != nil {
 		return false
@@ -1238,6 +1278,7 @@ func (h *AdminEventHub) PublishEvent(e events.Event) {
 // SetDeployQueue gives the hub the queue whose Summary (the apps and active fields of GET
 // /stats) is the state of topic summary (T042, FR-002).
 func (h *AdminEventHub) SetDeployQueue(q *store.DeployQueue) {
+	h.queue.Store(q)
 	h.summary.Store(events.NewSummary(func() (events.SummaryState, error) {
 		s, err := q.Summary()
 		return events.SummaryState{AppsTotal: s.AppsTotal, AppsEnabled: s.AppsEnabled, Running: s.Running, Queued: s.Queued}, err
@@ -1268,6 +1309,45 @@ func (h *AdminEventHub) jobStatsChanged() {
 func (h *AdminEventHub) refreshSummary() {
 	if s := h.summary.Load(); s != nil {
 		s.Refresh()
+	}
+	h.refreshRestrictedSummaries()
+}
+
+// summaryForApps is the summary state counted over appIDs only.
+func (h *AdminEventHub) summaryForApps(appIDs []string) (events.SummaryState, error) {
+	q := h.queue.Load()
+	if q == nil {
+		return events.SummaryState{}, nil
+	}
+	s, err := q.SummaryForApps(appIDs)
+	return events.SummaryState{AppsTotal: s.AppsTotal, AppsEnabled: s.AppsEnabled, Running: s.Running, Queued: s.Queued}, err
+}
+
+// refreshRestrictedSummaries publishes, for every app set of the restricted sockets
+// subscribed to summary, the summary of those apps when it changed (003 R-C5): a scoped
+// token never receives the counts of every app.
+func (h *AdminEventHub) refreshRestrictedSummaries() {
+	sets := h.bus.RestrictedAppSets(events.TopicSummary)
+	if len(sets) == 0 {
+		return
+	}
+	h.restrictedSummaryMu.Lock()
+	defer h.restrictedSummaryMu.Unlock()
+	if h.restrictedSummary == nil {
+		h.restrictedSummary = map[string]events.SummaryState{}
+	}
+	for _, set := range sets {
+		st, err := h.summaryForApps(set)
+		if err != nil {
+			slog.Warn("events: restricted summary failed", "err", err)
+			continue
+		}
+		key := events.AppSetKey(set)
+		if last, ok := h.restrictedSummary[key]; ok && last == st {
+			continue
+		}
+		h.restrictedSummary[key] = st
+		_, _ = h.bus.Publish(events.Event{Topic: events.TopicSummary, Type: events.TypeSummary, AppSet: key, Payload: st})
 	}
 }
 

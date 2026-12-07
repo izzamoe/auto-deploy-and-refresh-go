@@ -12,6 +12,8 @@ type entry struct {
 	topic  Topic
 	typ    string
 	userID string
+	appID  string // 003: replay to a restricted socket is filtered by app (NC-06)
+	appSet string
 	frame  []byte
 }
 

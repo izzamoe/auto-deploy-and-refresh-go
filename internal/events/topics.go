@@ -7,6 +7,8 @@ package events
 
 import (
 	"errors"
+	"sort"
+	"strings"
 )
 
 // Topic is a channel name of contracts/subscription.md section 1.
@@ -34,6 +36,43 @@ type Principal struct {
 	Kind      string
 	UserID    string
 	SessionID string
+	// AppIDs restricts a scoped API token (003 FR-005) to the events of these apps;
+	// nil means every app (a session, a legacy_full token, a scoped token of "*").
+	AppIDs []string
+}
+
+// Restricted reports whether the principal only sees some apps.
+func (p Principal) Restricted() bool { return p.AppIDs != nil }
+
+// AllowsApp reports whether an event of app appID may reach the principal. A restricted
+// principal sees no event without an app (it may carry data of every app).
+func (p Principal) AllowsApp(appID string) bool {
+	if !p.Restricted() {
+		return true
+	}
+	if appID == "" {
+		return false
+	}
+	for _, id := range p.AppIDs {
+		if id == appID {
+			return true
+		}
+	}
+	return false
+}
+
+// AppSetKey is the canonical key of an app set: the sorted, de-duplicated ids joined by
+// commas. Event.AppSet uses it to address the restricted sockets of exactly that set.
+func AppSetKey(appIDs []string) string {
+	ids := append([]string(nil), appIDs...)
+	sort.Strings(ids)
+	out := ids[:0]
+	for i, id := range ids {
+		if i == 0 || id != ids[i-1] {
+			out = append(out, id)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 type topicInfo struct {
@@ -102,4 +141,18 @@ func Visible(p Principal, t Topic, userID string) bool {
 		return userID != "" && userID == p.UserID
 	}
 	return true
+}
+
+// VisibleEvent is Visible plus the app filter of a restricted principal (003 R-C5): an
+// event addressed to an app set (AppSet, the per-set summary) reaches only the restricted
+// principals of exactly that set; any other event reaches a restricted principal only
+// when it belongs to one of its apps.
+func VisibleEvent(p Principal, t Topic, userID, appID, appSet string) bool {
+	if !Visible(p, t, userID) {
+		return false
+	}
+	if appSet != "" {
+		return p.Restricted() && AppSetKey(p.AppIDs) == appSet
+	}
+	return p.AllowsApp(appID)
 }

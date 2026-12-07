@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,11 +17,14 @@ const ProtocolVersion = "3"
 // Event is one state change to publish (data-model.md "Event"). Payload must be the public
 // shape of events-ws.v3.md 2.2: it is serialized once and never holds a secret (FR-005).
 type Event struct {
-	Topic   Topic
-	Type    string
-	AppID   string
-	JobID   string
-	UserID  string // internal: account events only reach this user; never serialized
+	Topic  Topic
+	Type   string
+	AppID  string
+	JobID  string
+	UserID string // internal: account events only reach this user; never serialized
+	// AppSet (internal, never serialized): the event is for the restricted sockets of
+	// this app set only (AppSetKey); the per-set summary of 003 R-C5.
+	AppSet  string
 	Origin  string // clientId of the tab that caused it (X-Admin-Client), optional
 	Payload any
 	TS      time.Time // zero = now
@@ -124,10 +128,10 @@ func (b *Bus) Publish(e Event) (uint64, error) {
 	}
 	if seq != 0 {
 		b.seq = seq
-		b.ring.push(entry{seq: seq, topic: e.Topic, typ: e.Type, userID: e.UserID, frame: frame})
+		b.ring.push(entry{seq: seq, topic: e.Topic, typ: e.Type, userID: e.UserID, appID: e.AppID, appSet: e.AppSet, frame: frame})
 	}
 	for c := range b.clients {
-		if _, ok := c.topics[e.Topic]; !ok || !Visible(c.Principal, e.Topic, e.UserID) {
+		if _, ok := c.topics[e.Topic]; !ok || !VisibleEvent(c.Principal, e.Topic, e.UserID, e.AppID, e.AppSet) {
 			continue
 		}
 		if c.enqueue(frame) {
@@ -141,11 +145,17 @@ func (b *Bus) Publish(e Event) (uint64, error) {
 // client subscribed to jobs with progress on (no seq, no ring buffer, never the state
 // queue). encode is called at most once, only when such a client exists.
 func (b *Bus) PublishProgress(jobID string, encode func() []byte) {
+	b.PublishProgressForApp(jobID, "", encode)
+}
+
+// PublishProgressForApp is PublishProgress for a job of app appID: a restricted socket
+// gets the frame only for one of its apps (003 NC-05); "" reaches unrestricted sockets only.
+func (b *Bus) PublishProgressForApp(jobID, appID string, encode func() []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var frame []byte
 	for c := range b.clients {
-		if o, ok := c.topics[TopicJobs]; !ok || !o.Progress {
+		if o, ok := c.topics[TopicJobs]; !ok || !o.Progress || !c.Principal.AllowsApp(appID) {
 			continue
 		}
 		if frame == nil {
@@ -222,7 +232,7 @@ func (b *Bus) Subscribe(c *Client, subs []TopicSub, resume *Resume) SubscribeRes
 		added[t] = true
 	}
 	b.ring.since(resume.Seq, func(e *entry) {
-		if added[e.topic] && Visible(c.Principal, e.topic, e.userID) {
+		if added[e.topic] && VisibleEvent(c.Principal, e.topic, e.userID, e.appID, e.appSet) {
 			res.Replay = append(res.Replay, e.frame)
 			M().FrameSent(e.typ, len(e.frame))
 		}
@@ -242,6 +252,27 @@ func (b *Bus) canReplayLocked(after uint64) bool {
 	default:
 		return b.ring.Len() > 0 && b.ring.OldestSeq() <= after+1
 	}
+}
+
+// RestrictedAppSets returns the distinct app sets of the restricted clients subscribed to
+// t (for the per-set summary of 003 R-C5), each sorted and de-duplicated.
+func (b *Bus) RestrictedAppSets(t Topic) [][]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	seen := map[string]bool{}
+	var out [][]string
+	for c := range b.clients {
+		if _, ok := c.topics[t]; !ok || !c.Principal.Restricted() {
+			continue
+		}
+		key := AppSetKey(c.Principal.AppIDs)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, strings.Split(key, ","))
+	}
+	return out
 }
 
 // Unsubscribe removes topics from the client.

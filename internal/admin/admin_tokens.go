@@ -35,7 +35,8 @@ type TokensHandler struct {
 var errTokenGone = errors.New("api token revoked or removed")
 
 // RecheckToken re-checks the API token of an open event socket (T089 CR-4): the user's
-// token must still exist and not be revoked. A store error fails closed.
+// token must still exist, not be revoked and (003 FR-008, NC-10) not be expired. A store
+// error fails closed.
 func (h *TokensHandler) RecheckToken(userID, tokenID string) error {
 	list, err := h.tokens.List(userID)
 	if err != nil {
@@ -43,7 +44,7 @@ func (h *TokensHandler) RecheckToken(userID, tokenID string) error {
 		return err
 	}
 	for _, t := range list {
-		if t.ID == tokenID && t.RevokedAt == nil {
+		if t.ID == tokenID && t.RevokedAt == nil && !t.Expired(time.Now()) {
 			return nil
 		}
 	}
