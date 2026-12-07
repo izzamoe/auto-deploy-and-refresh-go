@@ -17,6 +17,9 @@ type ProgressSnapshot struct {
 	SpeedBPS        float64
 	Percent         float64
 	UpdatedAt       time.Time
+	// Message is a structured warning code of the running deploy (003 NC-26, e.g.
+	// "crashloop_check_skipped"); it is sent as the progress frame's message.
+	Message string
 }
 
 type progressEntry struct {
@@ -120,6 +123,15 @@ func (pt *ProgressTracker) Update(appID string, downloaded, total int64, speedBP
 func (pt *ProgressTracker) SetPhase(appID, phase string) {
 	pt.mutate(appID, func(e *progressEntry) {
 		e.snapshot.Phase = phase
+		e.snapshot.UpdatedAt = pt.now()
+	})
+}
+
+// Warn attaches a structured warning code to the running deployment of appID (it stays on
+// the following snapshots of that deployment). Missing entries are ignored.
+func (pt *ProgressTracker) Warn(appID, code string) {
+	pt.mutate(appID, func(e *progressEntry) {
+		e.snapshot.Message = code
 		e.snapshot.UpdatedAt = pt.now()
 	})
 }

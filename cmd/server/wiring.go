@@ -36,14 +36,16 @@ type deployWiring struct {
 
 // startDeployPipeline builds and starts the coordinator and the GitHub settings handler.
 func startDeployPipeline(ctx context.Context, w deployWiring) (*coordinator.Coordinator, *admin.GitHubConfigHandler) {
+	// NC-25: the token saved in the admin UI is applied BEFORE the coordinator starts, so a
+	// job left pending by the previous process is not deployed with the GITHUB_TOKEN fallback.
+	githubConfigHandler := admin.NewGitHubConfigHandler(w.GitHubConfig, w.GitHub, w.EnvGitHubToken)
+	if err := githubConfigHandler.Reload(); err != nil {
+		slog.Warn("github config reload failed", "err", err)
+	}
 	coord := coordinator.NewCoordinator(w.Apps, w.Queue, w.Runner, w.Tracker)
 	if w.Configure != nil {
 		w.Configure(coord)
 	}
 	coord.Start(ctx)
-	githubConfigHandler := admin.NewGitHubConfigHandler(w.GitHubConfig, w.GitHub, w.EnvGitHubToken)
-	if err := githubConfigHandler.Reload(); err != nil {
-		slog.Warn("github config reload failed", "err", err)
-	}
 	return coord, githubConfigHandler
 }

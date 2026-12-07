@@ -40,6 +40,20 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("github: %s returned status %d", e.Op, e.StatusCode)
 }
 
+// HTTPStatus is the status code GitHub answered (003 FR-029: the deploy classifies it).
+func (e *StatusError) HTTPStatus() int { return e.StatusCode }
+
+// assetNotFoundError is a release without the named asset; for the deploy it is a 404
+// (artifact_not_found). The text is the v1 one.
+type assetNotFoundError struct{ asset, tag, owner, repo string }
+
+func (e *assetNotFoundError) Error() string {
+	return fmt.Sprintf("github: asset %q not found in release %s of %s/%s", e.asset, e.tag, e.owner, e.repo)
+}
+
+// HTTPStatus reports a missing asset as 404.
+func (e *assetNotFoundError) HTTPStatus() int { return http.StatusNotFound }
+
 // Release is a reduced view of a GitHub release: only the fields callers need.
 type Release struct {
 	TagName string
@@ -310,7 +324,7 @@ func (c *Client) assetAPIURL(ctx context.Context, owner, repo, tag, assetName, t
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github: release request for %s/%s@%s returned status %d", owner, repo, tag, resp.StatusCode)
+		return "", &StatusError{StatusCode: resp.StatusCode, Op: fmt.Sprintf("release request for %s/%s@%s", owner, repo, tag)}
 	}
 
 	var rel releaseJSON
@@ -326,7 +340,7 @@ func (c *Client) assetAPIURL(ctx context.Context, owner, repo, tag, assetName, t
 			return a.URL, nil
 		}
 	}
-	return "", fmt.Errorf("github: asset %q not found in release %s of %s/%s", assetName, tag, owner, repo)
+	return "", &assetNotFoundError{asset: assetName, tag: tag, owner: owner, repo: repo}
 }
 
 // ArtifactDigest returns the "sha256:<hex>" digest GitHub publishes for the named
@@ -354,7 +368,7 @@ func (c *Client) ArtifactDigest(ctx context.Context, repo, tag, artifact string)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github: release request for %s/%s@%s returned status %d", owner, name, tag, resp.StatusCode)
+		return "", &StatusError{StatusCode: resp.StatusCode, Op: fmt.Sprintf("release request for %s/%s@%s", owner, name, tag)}
 	}
 	var rel releaseJSON
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
@@ -365,5 +379,5 @@ func (c *Client) ArtifactDigest(ctx context.Context, repo, tag, artifact string)
 			return a.Digest, nil
 		}
 	}
-	return "", fmt.Errorf("github: asset %q not found in release %s of %s/%s", artifact, tag, owner, name)
+	return "", &assetNotFoundError{asset: artifact, tag: tag, owner: owner, repo: name}
 }

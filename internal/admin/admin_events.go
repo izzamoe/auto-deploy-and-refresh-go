@@ -523,6 +523,7 @@ func progressEventFrame(snapshot progress.ProgressSnapshot) progress.ProgressFra
 		DownloadedBytes: snapshot.DownloadedBytes,
 		TotalBytes:      snapshot.TotalBytes,
 		SpeedBPS:        int64(snapshot.SpeedBPS),
+		Message:         snapshot.Message, // a warning code such as crashloop_check_skipped (003 NC-26)
 	}
 }
 

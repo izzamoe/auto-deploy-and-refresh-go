@@ -64,7 +64,7 @@ func runHealthCheck(serviceName, healthURL string, baseline int, haveBaseline bo
 			return nil, err
 		}
 		if elapsed >= healthMaxWait {
-			return fmt.Errorf("service was not stably active within %s (last state %q)", healthMaxWait, lastStatus), nil
+			return WithFailureCode(FailHealthTimeout, fmt.Errorf("service was not stably active within %s (last state %q)", healthMaxWait, lastStatus)), nil
 		}
 		deployHealthCheckSleep(healthInterval)
 		elapsed += healthInterval
@@ -79,7 +79,7 @@ func runHealthCheck(serviceName, healthURL string, baseline int, haveBaseline bo
 		}
 		if haveBaseline {
 			if n, ok := readNRestarts(serviceName); ok && n > baseline {
-				return fmt.Errorf("service restarted itself %d time(s) during the health check (restart loop)", n-baseline), nil
+				return WithFailureCode(FailHealthCrashloop, fmt.Errorf("service restarted itself %d time(s) during the health check (restart loop)", n-baseline)), nil
 			}
 		}
 	}
@@ -103,7 +103,7 @@ func runHealthCheck(serviceName, healthURL string, baseline int, haveBaseline bo
 			return nil, err
 		}
 		if elapsed >= healthMaxWait {
-			return fmt.Errorf("health URL did not return 2xx within %s (%s)", healthMaxWait, lastProblem), nil
+			return WithFailureCode(FailHealthURLFailed, fmt.Errorf("health URL did not return 2xx within %s (%s)", healthMaxWait, lastProblem)), nil
 		}
 		deployHealthCheckSleep(healthInterval)
 		elapsed += healthInterval

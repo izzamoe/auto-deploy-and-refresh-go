@@ -222,19 +222,19 @@ func downloadBinaryContext(ctx context.Context, url, tmpPath string, tracker *pr
 	slog.Info("downloading", "url", url)
 	resp, err := download.DownloadWithRetryContext(ctx, client, url, headers, nil)
 	if err != nil {
-		return store.DownloadSummary{}, fmt.Errorf("download failed: %w", err)
+		return store.DownloadSummary{}, WithFailureCode(classifyFetch(err), fmt.Errorf("download failed: %w", err))
 	}
 	defer resp.Body.Close()
 	if maxBytes < 0 {
-		return store.DownloadSummary{}, fmt.Errorf("download too large: invalid max bytes %d", maxBytes)
+		return store.DownloadSummary{}, WithFailureCode(FailInternalError, fmt.Errorf("download too large: invalid max bytes %d", maxBytes))
 	}
 	if resp.ContentLength > maxBytes {
-		return store.DownloadSummary{}, fmt.Errorf("download too large: content length %d exceeds max %d", resp.ContentLength, maxBytes)
+		return store.DownloadSummary{}, WithFailureCode(FailArtifactTooLarge, fmt.Errorf("download too large: content length %d exceeds max %d", resp.ContentLength, maxBytes))
 	}
 
 	f, err := os.Create(tmpPath)
 	if err != nil {
-		return store.DownloadSummary{}, fmt.Errorf("create tmp file: %w", err)
+		return store.DownloadSummary{}, WithFailureCode(FailInstallFailed, fmt.Errorf("create tmp file: %w", err))
 	}
 
 	reader := progress.NewCountingReader(resp.Body, resp.ContentLength, func(downloaded, total int64, speedBPS float64) {
@@ -243,16 +243,23 @@ func downloadBinaryContext(ctx context.Context, url, tmpPath string, tracker *pr
 
 	downloadStart := time.Now()
 	probeLimit := max(maxBytes+1, maxBytes)
-	written, err := io.Copy(f, io.LimitReader(reader, probeLimit))
+	// 003 FR-029: a failed copy is a download failure when reading the network failed and
+	// an install failure when writing the host file failed (the v1 text is the same).
+	sink := &recordingWriter{w: f}
+	written, err := io.Copy(sink, io.LimitReader(reader, probeLimit))
 	if err != nil {
 		cleanupRejectedDownload(f, tmpPath)
 		if ctx.Err() != nil {
 			return store.DownloadSummary{}, ctx.Err()
 		}
-		if resp.ContentLength >= 0 && written != resp.ContentLength {
-			return store.DownloadSummary{}, fmt.Errorf("download incomplete: wrote %d bytes, expected %d: %w", written, resp.ContentLength, err)
+		code := FailDownloadFailed
+		if sink.err != nil {
+			code = FailInstallFailed
 		}
-		return store.DownloadSummary{}, fmt.Errorf("write tmp file: %w", err)
+		if resp.ContentLength >= 0 && written != resp.ContentLength {
+			return store.DownloadSummary{}, WithFailureCode(code, fmt.Errorf("download incomplete: wrote %d bytes, expected %d: %w", written, resp.ContentLength, err))
+		}
+		return store.DownloadSummary{}, WithFailureCode(code, fmt.Errorf("write tmp file: %w", err))
 	}
 	if ctx.Err() != nil {
 		cleanupRejectedDownload(f, tmpPath)
@@ -260,15 +267,15 @@ func downloadBinaryContext(ctx context.Context, url, tmpPath string, tracker *pr
 	}
 	if written > maxBytes {
 		cleanupRejectedDownload(f, tmpPath)
-		return store.DownloadSummary{}, fmt.Errorf("download too large: wrote %d bytes, max %d", written, maxBytes)
+		return store.DownloadSummary{}, WithFailureCode(FailArtifactTooLarge, fmt.Errorf("download too large: wrote %d bytes, max %d", written, maxBytes))
 	}
 	if resp.ContentLength >= 0 && written != resp.ContentLength {
 		cleanupRejectedDownload(f, tmpPath)
-		return store.DownloadSummary{}, fmt.Errorf("download incomplete: wrote %d bytes, expected %d", written, resp.ContentLength)
+		return store.DownloadSummary{}, WithFailureCode(FailDownloadFailed, fmt.Errorf("download incomplete: wrote %d bytes, expected %d", written, resp.ContentLength))
 	}
 	if err := f.Close(); err != nil {
 		os.Remove(tmpPath)
-		return store.DownloadSummary{}, fmt.Errorf("write tmp file: %w", err)
+		return store.DownloadSummary{}, WithFailureCode(FailInstallFailed, fmt.Errorf("write tmp file: %w", err))
 	}
 
 	duration := time.Since(downloadStart)
@@ -289,30 +296,44 @@ func cleanupRejectedDownload(f *os.File, tmpPath string) {
 	os.Remove(tmpPath)
 }
 
+// recordingWriter remembers whether writing the host file failed (vs reading the body).
+type recordingWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (r *recordingWriter) Write(p []byte) (int, error) {
+	n, err := r.w.Write(p)
+	if err != nil {
+		r.err = err
+	}
+	return n, err
+}
+
 func validateDownloadedArtifact(path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("artifact validation: stat artifact: %w", err)
+		return WithFailureCode(FailInstallFailed, fmt.Errorf("artifact validation: stat artifact: %w", err))
 	}
 	if info.Size() == 0 {
-		return fmt.Errorf("artifact validation: empty artifact")
+		return WithFailureCode(FailArtifactEmpty, fmt.Errorf("artifact validation: empty artifact"))
 	}
 	if info.Size() < 4 {
-		return fmt.Errorf("artifact validation: too small: %d bytes", info.Size())
+		return WithFailureCode(FailArtifactEmpty, fmt.Errorf("artifact validation: too small: %d bytes", info.Size()))
 	}
 
 	ef, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("artifact validation: open artifact: %w", err)
+		return WithFailureCode(FailInstallFailed, fmt.Errorf("artifact validation: open artifact: %w", err))
 	}
 	defer ef.Close()
 
 	magic := make([]byte, 4)
 	if _, err := io.ReadFull(ef, magic); err != nil {
-		return fmt.Errorf("artifact validation: read magic bytes: %w", err)
+		return WithFailureCode(FailInstallFailed, fmt.Errorf("artifact validation: read magic bytes: %w", err))
 	}
 	if magic[0] != 0x7f || magic[1] != 'E' || magic[2] != 'L' || magic[3] != 'F' {
-		return fmt.Errorf("artifact validation: invalid binary: not an ELF executable")
+		return WithFailureCode(FailArtifactInvalidELF, fmt.Errorf("artifact validation: invalid binary: not an ELF executable"))
 	}
 
 	return nil
@@ -340,7 +361,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	// path that skipped it) must not reach the filesystem or systemctl with an unsafe
 	// binary path, service name, repo or artifact name.
 	if errs := ValidateAppInput(AppInput{BinaryPath: app.BinaryPath, ServiceName: app.ServiceName, GithubRepo: app.GithubRepo, ArtifactName: app.ArtifactName, RunAsUser: app.RunAsUser, HealthURL: app.HealthURL}); len(errs) > 0 {
-		return store.DownloadSummary{}, fmt.Errorf("edit app: %s is invalid (%s); this stored value predates input validation and must be corrected before the app can be deployed", errs[0].Field, errs[0].Message)
+		return store.DownloadSummary{}, WithFailureCode(FailAppInvalid, fmt.Errorf("edit app: %s is invalid (%s); this stored value predates input validation and must be corrected before the app can be deployed", errs[0].Field, errs[0].Message))
 	}
 
 	tmpPath := app.BinaryPath + ".tmp"
@@ -358,7 +379,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	if dir := filepath.Dir(app.BinaryPath); dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			tracker.Fail(app.ID)
-			return store.DownloadSummary{}, fmt.Errorf("create binary directory %s: %w", dir, err)
+			return store.DownloadSummary{}, WithFailureCode(FailInstallFailed, fmt.Errorf("create binary directory %s: %w", dir, err))
 		}
 	}
 
@@ -367,7 +388,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	if err != nil {
 		stopDownloadCancelWatcher()
 		tracker.Fail(app.ID)
-		return store.DownloadSummary{}, fmt.Errorf("resolve artifact download: %w", err)
+		return store.DownloadSummary{}, WithFailureCode(classifyFetch(err), fmt.Errorf("resolve artifact download: %w", err))
 	}
 	summary, err := downloadBinaryContext(downloadCtx, url, tmpPath, tracker, app.ID, client, headers, maxArtifactBytes)
 	stopDownloadCancelWatcher()
@@ -412,7 +433,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 
 	if err := chmodFile(tmpPath, 0755); err != nil {
 		tracker.Fail(app.ID)
-		return summary, fmt.Errorf("chmod: %w", err)
+		return summary, WithFailureCode(FailInstallFailed, fmt.Errorf("chmod: %w", err))
 	}
 
 	backupPath := app.BinaryPath + ".bak"
@@ -435,7 +456,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	markerPath := deployingMarkerPath(app.BinaryPath)
 	if err := writeDeployingMarker(app.BinaryPath, jobID, tag, hadBinary); err != nil {
 		tracker.Fail(app.ID)
-		return summary, fmt.Errorf("write deploy marker: %w", err)
+		return summary, WithFailureCode(FailInstallFailed, fmt.Errorf("write deploy marker: %w", err))
 	}
 	leaveMarker := false
 	defer func() {
@@ -448,7 +469,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 		slog.Info("backup", "from", app.BinaryPath, "to", backupPath)
 		if err := makeBackup(app.BinaryPath, backupPath); err != nil {
 			tracker.Fail(app.ID)
-			return summary, fmt.Errorf("backup: %w", err)
+			return summary, WithFailureCode(FailInstallFailed, fmt.Errorf("backup: %w", err))
 		}
 		backupCreated = true
 	}
@@ -473,7 +494,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 		if backupCreated {
 			_ = os.Remove(backupPath)
 		}
-		return summary, fmt.Errorf("replace binary: %w", err)
+		return summary, WithFailureCode(FailInstallFailed, fmt.Errorf("replace binary: %w", err))
 	}
 	if cancelErr := checkpointRollbackInstalled(control, jobID, cancel.DeployPhaseInstalling, app, backupPath, backupCreated); cancelErr != nil {
 		if errors.Is(cancelErr, errDeployCanceled) {
@@ -503,12 +524,17 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 				}
 				return summary, fmt.Errorf("%w; the previous binary was restored", err)
 			}
-			return summary, rollbackInstalled(app, tracker, backupPath, backupCreated, err)
+			return summary, rollbackInstalled(app, tracker, backupPath, backupCreated, WithFailureCode(FailRestartFailed, err))
 		}
 	} else if out, err := systemctlUnit("restart", app.ServiceName); err != nil {
 		// B9: the new binary is installed but the service will not start. Put
 		// the previous binary back and restart it instead of leaving it down.
-		cause := fmt.Errorf("restart service: %w: %s", err, strings.TrimSpace(string(out)))
+		// 003 FR-029: a unit systemd does not know is unit_missing, not a restart failure.
+		code := FailRestartFailed
+		if unitNotFound(app.ServiceName) {
+			code = FailUnitMissing
+		}
+		cause := WithFailureCode(code, fmt.Errorf("restart service: %w: %s", err, strings.TrimSpace(string(out))))
 		return summary, rollbackInstalled(app, tracker, backupPath, backupCreated, cause)
 	}
 	if cancelErr := checkpointRollbackInstalled(control, jobID, cancel.DeployPhaseRestarting, app, backupPath, backupCreated); cancelErr != nil {
@@ -521,6 +547,13 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 
 	tracker.SetPhase(app.ID, progress.ProgressStageHealthcheck)
 	baseline, haveBaseline := readNRestarts(app.ServiceName)
+	if !haveBaseline {
+		// 003 NC-26: never skip the crash-loop check silently. The warning goes to the
+		// progress and the server log, not to deploy_log (the app's untrusted journal).
+		slog.Warn("health check: crashloop_check_skipped: systemd does not report NRestarts, the crash-loop check is skipped",
+			"job_id", jobID, "app", app.ID, "service", app.ServiceName)
+		tracker.Warn(app.ID, warnCrashloopCheckSkipped)
+	}
 	unhealthy, abort := runHealthCheck(app.ServiceName, app.HealthURL, baseline, haveBaseline, func() error {
 		return checkpointRollbackInstalled(control, jobID, cancel.DeployPhaseHealthcheck, app, backupPath, backupCreated)
 	})
@@ -555,16 +588,39 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 func rollbackInstalled(app *store.App, tracker *progress.ProgressTracker, backupPath string, backupCreated bool, cause error) error {
 	tracker.SetPhase(app.ID, progress.ProgressStageRollback)
 	defer tracker.Fail(app.ID)
+	// 003 FR-029: the rollback outcome decides the code when the rollback itself failed;
+	// a missing unit stays unit_missing (restarting the old binary fails for the same
+	// reason, it is not a separate rollback failure).
+	unitMissing := FailureCodeOf(cause) == FailUnitMissing
 	if !backupCreated {
-		return fmt.Errorf("%w; rollback unavailable: no previous binary backup", cause)
+		err := fmt.Errorf("%w; rollback unavailable: no previous binary backup", cause)
+		if unitMissing {
+			return err
+		}
+		return WithFailureCode(FailRollbackUnavail, err)
 	}
 	if err := restoreBackup(backupPath, app.BinaryPath); err != nil {
-		return fmt.Errorf("%w; rollback rename failed: %v", cause, err)
+		return WithFailureCode(FailRollbackFailed, fmt.Errorf("%w; rollback rename failed: %v", cause, err))
 	}
 	if out, err := systemctlUnit("restart", app.ServiceName); err != nil {
-		return fmt.Errorf("%w; rollback restart failed: %v: %s", cause, err, strings.TrimSpace(string(out)))
+		err := fmt.Errorf("%w; rollback restart failed: %v: %s", cause, err, strings.TrimSpace(string(out)))
+		if unitMissing {
+			return err
+		}
+		return WithFailureCode(FailRollbackFailed, err)
 	}
 	return fmt.Errorf("%w; rolled back to the previous binary and restarted it: %w", cause, store.ErrRolledBack)
+}
+
+// warnCrashloopCheckSkipped is the progress warning of a health check that could not
+// watch the restart counter (003 NC-26).
+const warnCrashloopCheckSkipped = "crashloop_check_skipped"
+
+// unitNotFound reports whether systemd does not know the unit (LoadState=not-found). It is
+// asked only after a restart failed; an unreadable answer is not "missing".
+func unitNotFound(serviceName string) bool {
+	out, err := systemctlUnit("show", serviceName, "-p", "LoadState", "--value")
+	return err == nil && strings.TrimSpace(string(out)) == "not-found"
 }
 
 func deployDownloadContext(parent context.Context, jobID string, control *cancel.CancelService) (context.Context, func()) {

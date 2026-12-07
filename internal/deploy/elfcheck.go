@@ -109,7 +109,7 @@ func verifyArtifact(ctx context.Context, app *store.App, resolver ArtifactResolv
 	}
 	sum, err = FileSHA256(path)
 	if err != nil {
-		return "", false, fmt.Errorf("hash artifact: %w", err)
+		return "", false, WithFailureCode(FailInstallFailed, fmt.Errorf("hash artifact: %w", err))
 	}
 
 	expected := ""
