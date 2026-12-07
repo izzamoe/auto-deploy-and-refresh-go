@@ -800,6 +800,44 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
+  /admin/api/v1/jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: "BARU 003. Detail satu job (scope apps:read; FR-024, FR-027); errorMsg ter-redaksi. Job app lain untuk token scoped = 404 seperti job tak dikenal."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/jobs/{jobId}/wait:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+      - $ref: "#/components/parameters/WaitTimeout"
+    get:
+      tags: [jobs]
+      operationId: waitJob
+      summary: "BARU 003. Long-poll sampai job terminal atau batas tahan server (JOB_WAIT_MAX_HOLD) (scope apps:read; FR-026). Maks 4 wait bersamaan per kredensial, 32 global."
+      responses:
+        "200":
+          description: "Status saat kembali; header X-Wait-Timeout true bila belum terminal"
+          headers:
+            X-Wait-Timeout:
+              schema: { type: string, enum: ["true", "false"] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobDetail" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /admin/api/v1/jobs/{jobId}/cancel:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -1708,6 +1746,32 @@ components:
         jobId: { type: string, description: "BARU 003 (aditif); pada queued dan duplicate (job aktif)" }
         statusUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>" }
         waitUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>/wait" }
+    JobDetail:
+      type: object
+      description: "BARU 003 (FR-024, FR-027)"
+      required: [jobId, appId, appName, tag, status, terminal, trigger, rolledBack, createdAt]
+      properties:
+        jobId: { type: string }
+        appId: { type: string }
+        appName: { type: string }
+        tag: { type: string }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        terminal: { type: boolean }
+        trigger: { $ref: "#/components/schemas/JobTrigger" }
+        retryOfJobId: { type: string }
+        phase: { $ref: "#/components/schemas/Phase" }
+        failureCode: { oneOf: [{ $ref: "#/components/schemas/FailureCode" }, { type: "null" }] }
+        retryable: { type: [boolean, "null"] }
+        hint: { type: [string, "null"] }
+        rolledBack: { type: boolean }
+        artifactSha256: { type: string }
+        artifactVerified: { type: boolean }
+        requestedBy: { type: string, description: "token:<id> | session:<userId> | webhook | system" }
+        errorMsg: { type: string, description: "Ter-redaksi (FR-016); teks tak tepercaya" }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+        durationMs: { type: [integer, "null"] }
     DeployJobStatus:
       type: object
       description: "BARU 003. Untuk deploy token (rahasia webhook): tanpa log, tanpa errorMsg, tanpa path host"

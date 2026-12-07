@@ -80,13 +80,6 @@ type deployJobStatus struct {
 	FinishedAt     *string `json:"finishedAt"`
 }
 
-// knownPhases is the Phase enum; a stored phase outside it is not reported.
-var knownPhases = map[string]bool{
-	"queued": true, "downloading": true, "validating": true, "backing_up": true, "installing": true,
-	"restarting": true, "healthcheck": true, "soak": true, "rollback": true, "config_apply": true,
-	"succeeded": true, "failed": true,
-}
-
 // apiFail answers with the admin API error envelope (schema Error); /deploy/v1 is a new
 // endpoint, the legacy WebhookResult error shape stays on /webhook only.
 func apiFail(c *app.RequestContext, status int, code, msg string) {
@@ -108,15 +101,9 @@ func toDeployJobStatus(a *store.App, d *store.JobDetail) deployJobStatus {
 		JobID: d.ID, AppName: a.Name, Tag: d.Tag, Trigger: d.Trigger, Status: d.Status,
 		Terminal: store.IsTerminalStatus(d.Status), RolledBack: d.RolledBack, ArtifactSHA256: d.ArtifactSHA256,
 		CreatedAt: rfc3339(d.CreatedAt), StartedAt: optTime(d.StartedAt), FinishedAt: optTime(d.FinishedAt),
+		Phase: ops.JobPhase(d),
 	}
-	if knownPhases[d.PhaseAtEnd] {
-		out.Phase = d.PhaseAtEnd
-	}
-	code := d.FailureCode
-	if code == "" && (d.Status == "failed" || d.Status == "canceled") {
-		code = "unknown_legacy" // ended before failure codes were recorded
-	}
-	if code != "" {
+	if code := ops.JobFailureCode(d); code != "" {
 		out.FailureCode = &code
 	}
 	return out

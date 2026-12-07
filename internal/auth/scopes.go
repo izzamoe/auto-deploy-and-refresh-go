@@ -103,6 +103,8 @@ var ScopeRegistry = map[string]RouteScope{
 	k("GET", v1+"/apps/:id/releases"):             {Scope: ScopeAppsRead, AppFrom: AppFromPath, Param: "id"},
 	k("GET", v1+"/apps/:id/service-unit/preview"): {Scope: ScopeAppsRead, AppFrom: AppFromPath, Param: "id"},
 	k("GET", v1+"/apps/:id/service/status"):       {Scope: ScopeAppsRead, AppFrom: AppFromPath, Param: "id"},
+	k("GET", v1+"/jobs/:job_id"):                  {Scope: ScopeAppsRead, AppFrom: AppFromJob, Param: "job_id"}, // FR-024
+	k("GET", v1+"/jobs/:job_id/wait"):             {Scope: ScopeAppsRead, AppFrom: AppFromJob, Param: "job_id"}, // FR-026
 	// Event socket: protocol 3 only for scoped tokens, filtered per app (R-C4, R-C5).
 	k("GET", "/admin/events/v1/ws"): {Scope: ScopeAppsRead},
 

@@ -298,6 +298,8 @@ func main() {
 	// 003 FR-016: logs, job logs, errorMsg and deploy notifications are redacted.
 	secretSource := admin.NewEnvSecretSource(appStore, appEnvStore, envFlags)
 	adminAPIHandler.SetSecretSource(secretSource)
+	jobsHandler := admin.NewJobsHandler(appStore, q, jobWaiter) // 003 FR-024, FR-026
+	jobsHandler.SetSecretSource(secretSource)
 	coord.SetRedactor(secretSource.Redactor)
 	appArgsStore, err := store.NewAppArgsStore(db)
 	if err != nil {
@@ -357,6 +359,7 @@ func main() {
 		ServiceUnit: serviceUnitHandler,
 		SystemLogs:  systemLogsHandler,
 		Audit:       admin.NewAuditHandler(auditStore),
+		Jobs:        jobsHandler,
 	})
 	go func() {
 		slog.Info("starting", "addr", serviceCfg.ListenAddr)

@@ -456,6 +456,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Detail satu job (scope apps:read; FR-024, FR-027); errorMsg ter-redaksi. Job app lain untuk token scoped = 404 seperti job tak dikenal. */
+        get: operations["getJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/jobs/{jobId}/wait": {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Long-poll sampai job terminal atau batas tahan server (JOB_WAIT_MAX_HOLD) (scope apps:read; FR-026). Maks 4 wait bersamaan per kredensial, 32 global. */
+        get: operations["waitJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/jobs/{jobId}/cancel": {
         parameters: {
             query?: never;
@@ -1035,6 +1076,35 @@ export interface components {
             statusUrl?: string;
             /** @description BARU 003; /deploy/v1/jobs/<jobId>/wait */
             waitUrl?: string;
+        };
+        /** @description BARU 003 (FR-024, FR-027) */
+        JobDetail: {
+            jobId: string;
+            appId: string;
+            appName: string;
+            tag: string;
+            status: components["schemas"]["JobStatus"];
+            terminal: boolean;
+            trigger: components["schemas"]["JobTrigger"];
+            retryOfJobId?: string;
+            phase?: components["schemas"]["Phase"];
+            failureCode?: components["schemas"]["FailureCode"] | null;
+            retryable?: boolean | null;
+            hint?: string | null;
+            rolledBack: boolean;
+            artifactSha256?: string;
+            artifactVerified?: boolean;
+            /** @description token:<id> | session:<userId> | webhook | system */
+            requestedBy?: string;
+            /** @description Ter-redaksi (FR-016); teks tak tepercaya */
+            errorMsg?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            durationMs?: number | null;
         };
         /** @description BARU 003. Untuk deploy token (rahasia webhook): tanpa log, tanpa errorMsg, tanpa path host */
         DeployJobStatus: {
@@ -2239,6 +2309,62 @@ export interface operations {
                 };
             };
             503: components["responses"]["QueueFull"];
+        };
+    };
+    getJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    waitJob: {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status saat kembali; header X-Wait-Timeout true bila belum terminal */
+            200: {
+                headers: {
+                    "X-Wait-Timeout"?: "true" | "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     cancelJob: {

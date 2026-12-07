@@ -23,6 +23,8 @@ var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions
 var noLegacyAliasRoutes = map[string]bool{
 	"PATCH /apps/:id/env":             true,
 	"POST /apps/:id/env/:name/reveal": true,
+	"GET /jobs/:job_id":               true, // 003 FR-024 (next to the older /jobs/:job_id/logs)
+	"GET /jobs/:job_id/wait":          true, // 003 FR-026
 }
 
 // RegisterLegacyAPIAliases keeps the pre-v1 paths (/admin/api/*) working for ONE

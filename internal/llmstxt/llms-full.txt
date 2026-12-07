@@ -503,8 +503,10 @@ matches what the binary actually serves.
 | POST | `/admin/api/v1/github` | admin session |
 | GET | `/admin/api/v1/history` | admin session |
 | POST | `/admin/api/v1/history/:id/retry` | admin session |
+| GET | `/admin/api/v1/jobs/:job_id` | admin session |
 | POST | `/admin/api/v1/jobs/:job_id/cancel` | admin session |
 | GET | `/admin/api/v1/jobs/:job_id/logs` | admin session |
+| GET | `/admin/api/v1/jobs/:job_id/wait` | admin session |
 | DELETE | `/admin/api/v1/session` | admin session |
 | GET | `/admin/api/v1/session` | admin session |
 | POST | `/admin/api/v1/session` | public |
