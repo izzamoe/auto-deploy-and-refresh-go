@@ -45,6 +45,11 @@ type ServiceConfig struct {
 	// AuditRetentionDays (AUDIT_RETENTION_DAYS, default 90, Q15): audit rows older than
 	// this are deleted by the hourly sweeper (003 FR-020).
 	AuditRetentionDays int
+	// Job wait (003 FR-026, Q5, Q16): JOB_WAIT_MAX_HOLD (default 25 s, at most 40 s: under
+	// the 45 s write timeout), JOB_WAIT_PER_CREDENTIAL (4), JOB_WAIT_GLOBAL (32).
+	JobWaitMaxHold       time.Duration
+	JobWaitPerCredential int
+	JobWaitGlobal        int
 }
 
 // Bounds of SERVICE_WATCH_INTERVAL (data-model.md "ServiceWatcher").
@@ -104,6 +109,22 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		return nil, fmt.Errorf("AUDIT_RETENTION_DAYS must be a positive number of days, got %q", os.Getenv("AUDIT_RETENTION_DAYS"))
 	}
 
+	waitHold, err := time.ParseDuration(envOrDefault("JOB_WAIT_MAX_HOLD", "25s"))
+	if err != nil || waitHold <= 0 {
+		return nil, fmt.Errorf("JOB_WAIT_MAX_HOLD must be a positive duration such as 25s, got %q", os.Getenv("JOB_WAIT_MAX_HOLD"))
+	}
+	if waitHold > 40*time.Second {
+		waitHold = 40 * time.Second // the server's write timeout is 45 s
+	}
+	waitPerCred, err := strconv.Atoi(envOrDefault("JOB_WAIT_PER_CREDENTIAL", "4"))
+	if err != nil || waitPerCred < 1 {
+		return nil, fmt.Errorf("JOB_WAIT_PER_CREDENTIAL must be a positive number, got %q", os.Getenv("JOB_WAIT_PER_CREDENTIAL"))
+	}
+	waitGlobal, err := strconv.Atoi(envOrDefault("JOB_WAIT_GLOBAL", "32"))
+	if err != nil || waitGlobal < 1 {
+		return nil, fmt.Errorf("JOB_WAIT_GLOBAL must be a positive number, got %q", os.Getenv("JOB_WAIT_GLOBAL"))
+	}
+
 	appEnvDir := envOrDefault("APP_ENV_DIR", "/etc/auto-deploy/env")
 	if !filepath.IsAbs(appEnvDir) {
 		return nil, fmt.Errorf("APP_ENV_DIR must be an absolute path, got %q", appEnvDir)
@@ -133,6 +154,9 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		LegacyTokenCreate:    legacyTokenCreate,
 		AppEnvDir:            filepath.Clean(appEnvDir),
 		AuditRetentionDays:   retention,
+		JobWaitMaxHold:       waitHold,
+		JobWaitPerCredential: waitPerCred,
+		JobWaitGlobal:        waitGlobal,
 	}, nil
 }
 
