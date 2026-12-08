@@ -207,6 +207,8 @@ func newContractEnv(t *testing.T, cov *contractCoverage) *contractEnv {
 		Apps: apps, Env: cfgEnv, EnvStore: envStore, Flags: cfgFlags, Args: argsStore, Versions: cfgVersions, Queue: queue,
 		Inspect: func(store.App) deploy.UnitInspection { return deploy.UnitInspection{} },
 	}))
+	adminAPI.SetDiagnose(ops.NewDiagnose(ops.DiagnoseConfig{Apps: apps, Jobs: queue})) // 003 T090: diagnoseApp
+	adminAPI.SetFeedback(store.NewFeedbackStore(db))                                   // 003 T090: submitFeedback
 	RegisterAdminAPIRoutesHertz(h, adminAPI, mw)
 
 	return &contractEnv{

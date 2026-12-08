@@ -549,6 +549,7 @@ matches what the binary actually serves.
 | POST | `/admin/api/v1/apps/:id/config/apply` | admin session |
 | GET | `/admin/api/v1/apps/:id/context` | admin session |
 | POST | `/admin/api/v1/apps/:id/deploy` | admin session |
+| GET | `/admin/api/v1/apps/:id/diagnose` | admin session |
 | GET | `/admin/api/v1/apps/:id/env` | admin session |
 | PATCH | `/admin/api/v1/apps/:id/env` | admin session |
 | PUT | `/admin/api/v1/apps/:id/env` | admin session |
@@ -563,6 +564,7 @@ matches what the binary actually serves.
 | POST | `/admin/api/v1/apps/:id/toggle` | admin session |
 | POST | `/admin/api/v1/apps/:id/webhook-secret/rotate` | admin session |
 | GET | `/admin/api/v1/context` | admin session |
+| POST | `/admin/api/v1/feedback` | admin session |
 | GET | `/admin/api/v1/github` | admin session |
 | POST | `/admin/api/v1/github` | admin session |
 | GET | `/admin/api/v1/history` | admin session |

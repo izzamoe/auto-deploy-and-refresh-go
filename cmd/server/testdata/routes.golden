@@ -32,6 +32,7 @@ GET /admin/api/v1/apps
 GET /admin/api/v1/apps/:id
 GET /admin/api/v1/apps/:id/args
 GET /admin/api/v1/apps/:id/context
+GET /admin/api/v1/apps/:id/diagnose
 GET /admin/api/v1/apps/:id/env
 GET /admin/api/v1/apps/:id/logs
 GET /admin/api/v1/apps/:id/releases
@@ -94,6 +95,7 @@ POST /admin/api/v1/apps/:id/service-unit/apply
 POST /admin/api/v1/apps/:id/service/:action
 POST /admin/api/v1/apps/:id/toggle
 POST /admin/api/v1/apps/:id/webhook-secret/rotate
+POST /admin/api/v1/feedback
 POST /admin/api/v1/github
 POST /admin/api/v1/history/:id/retry
 POST /admin/api/v1/jobs/:job_id/cancel

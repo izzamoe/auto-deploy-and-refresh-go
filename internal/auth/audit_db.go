@@ -78,6 +78,10 @@ const EventRollbackRequested = "deploy.rollback_requested"
 // EventConfigApplyRequested is an atomic apply of env/args queued by a caller (003 K, FR-049).
 const EventConfigApplyRequested = "config.apply_requested"
 
+// EventFeedbackSubmitted is a note an agent left for the owner (003 G, FR-060); the row has its
+// id, never its text.
+const EventFeedbackSubmitted = "agent.feedback_submitted"
+
 // SetAuditEvent names the result row the middleware writes for this request.
 func SetAuditEvent(c *app.RequestContext, event string) { c.Set(ctxAuditEvent, event) }
 
@@ -272,6 +276,11 @@ func entryFor(c *app.RequestContext, event string) *store.AuditEntry {
 	return e
 }
 
+// isMCPEndpoint reports whether the request is for the /mcp JSON-RPC endpoint.
+func isMCPEndpoint(c *app.RequestContext) bool {
+	return c.FullPath() == "/mcp" || string(c.Path()) == "/mcp"
+}
+
 func isMutationMethod(m string) bool {
 	switch m {
 	case "POST", "PUT", "PATCH", "DELETE":
@@ -288,6 +297,20 @@ func AuditMutations() app.HandlerFunc {
 		sink := currentSink()
 		if sink == nil || !isMutationMethod(string(c.Method())) {
 			c.Next(ctx)
+			return
+		}
+		if isMCPEndpoint(c) {
+			// 003 T090 (contracts/mcp-tools.md §1): one POST /mcp carries a tool call that may change
+			// something or only read. The tool layer audits a change itself (AuditToolCall, fail
+			// closed per call) and a read writes no row; what the middleware still records is a
+			// refusal of the transport (no or bad token, rate limit) as a denied row.
+			c.Next(ctx)
+			if _, done := c.Get(ctxAuditWritten); !done {
+				switch c.Response.StatusCode() {
+				case 401, 403, 429:
+					writeRow(c, "api.request", store.AuditDenied, "", nil)
+				}
+			}
 			return
 		}
 		if err := sink.Check(); err != nil {
@@ -360,6 +383,8 @@ func routeEvent(method, template string) string {
 		return EventRollbackRequested
 	case "POST /apps/:id/config/apply":
 		return EventConfigApplyRequested
+	case "POST /feedback":
+		return EventFeedbackSubmitted
 	case "POST /history/:id/retry":
 		return EventDeployRetry
 	case "POST /jobs/:job_id/cancel", "POST /apps/:app_id/cancel":

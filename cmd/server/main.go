@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/config"
 	"github.com/izzamoe/auto-deploy/internal/coordinator"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
+	"github.com/izzamoe/auto-deploy/internal/events"
 	"github.com/izzamoe/auto-deploy/internal/download"
 	"github.com/izzamoe/auto-deploy/internal/github"
 	"github.com/izzamoe/auto-deploy/internal/llmstxt"
@@ -348,7 +350,8 @@ func main() {
 		os.Exit(1)
 	}
 	appArgsHandler := admin.NewAppArgsHandler(appStore, appArgsStore)
-	adminAPIHandler.SetRollback(ops.NewRollback(ops.RollbackConfig{Apps: appStore, Queue: q, Cache: releaseCache})) // 003 FR-044
+	rollbackOps := ops.NewRollback(ops.RollbackConfig{Apps: appStore, Queue: q, Cache: releaseCache})
+	adminAPIHandler.SetRollback(rollbackOps) // 003 FR-044
 	configVersions, err := store.NewConfigVersionStore(db)
 	if err != nil {
 		slog.Error("config version store init failed", "err", err)
@@ -360,8 +363,29 @@ func main() {
 	configApply = ops.NewConfigApply(ops.ConfigApplyConfig{
 		Apps: appStore, Env: configEnvOps, EnvStore: appEnvStore, Flags: envFlags, Args: appArgsStore, Versions: configVersions, Queue: q,
 	})
-	adminAPIHandler.SetConfigApply(configApply)                                                                // 003 FR-049
-	adminAPIHandler.SetPreflight(newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient)) // 003 FR-047
+	adminAPIHandler.SetConfigApply(configApply) // 003 FR-049
+	preflightOps := newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient)
+	adminAPIHandler.SetPreflight(preflightOps) // 003 FR-047
+	// 003 G (FR-040, FR-060): the diagnosis of a failed deploy and the notes agents leave the owner.
+	feedbackStore := store.NewFeedbackStore(db)
+	go sweepFeedback(ctx, feedbackStore)
+	adminAPIHandler.SetFeedback(feedbackStore)
+	diagnoseOps := ops.NewDiagnose(ops.DiagnoseConfig{
+		Apps: appStore, Jobs: q,
+		Preflight: preflightOps.Run,
+		Log: func(app store.App, jobID string, lines int) (string, error) {
+			text, err := q.GetJobLog(jobID)
+			if err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(text) == "" { // the job kept no log: the service's own journal
+				text, _ = deploy.CaptureServiceLogsBounded(app.ServiceName, lines, store.MaxJobLogBytes)
+			}
+			return secretSource.Redactor(app.ID).Redact(text), nil // FR-016
+		},
+	})
+	adminAPIHandler.SetDiagnose(diagnoseOps)
+	mcpServiceOps := ops.NewService(appStore, appEnvStore, appArgsStore)
 	exposed := listenExposed(serviceCfg.ListenAddr, serviceCfg.TrustedProxyCIDRs)
 	if exposed {
 		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)
@@ -459,6 +483,29 @@ func main() {
 			ClientIPs:      clientIPs,
 			FailureLimiter: tokenFailures,
 			ServerVersion:  llmstxt.Version,
+			// 003 G (T090): the tools run over the same service layer as the REST handlers.
+			Tools: mcp.NewToolRegistry(mcp.NewHandlers(&mcp.Services{
+				Apps: appStore, Queue: q, Waiter: jobWaiter, Context: contextOps,
+				Preflight: preflightOps, Diagnose: diagnoseOps, Rollback: rollbackOps, ConfigApply: configApply,
+				Env: configEnvOps, Args: appArgsStore, Proposals: proposalsSvc, Feedback: feedbackStore,
+				Audit: auditStore, Idempotency: idempotency,
+				ServiceDetails: deploy.InspectService,
+				ServiceControl: func(appID, action string, before, after func()) (*ops.ControlResult, error) {
+					return mcpServiceOps.Control(appID, action, before, func() {
+						if after != nil {
+							after()
+						}
+						adminEventHub.RefreshService(appID) // the service topic follows at once
+					})
+				},
+				ServiceLog: mcpServiceOps.Logs,
+				Redact:     func(appID, text string) string { return secretSource.Redactor(appID).Redact(text) },
+				Publish: func(evs ...events.Event) {
+					for _, e := range evs {
+						adminEventHub.PublishEvent(e)
+					}
+				},
+			})),
 		}),
 	})
 	go func() {
@@ -552,6 +599,24 @@ func (r queueSelfDeployResolver) MarkSelfDeployRolledBack(jobID, message string)
 }
 
 // sweepIdempotency removes Idempotency-Key answers older than 24 h, hourly (003 FR-029a, Q15).
+// sweepFeedback deletes the notes agents left once they are older than the retention (90 days).
+func sweepFeedback(ctx context.Context, st *store.FeedbackStore) {
+	ticker := time.NewTicker(6 * time.Hour)
+	defer ticker.Stop()
+	for {
+		if n, err := st.Sweep(time.Now().Add(-store.FeedbackRetention)); err != nil {
+			slog.Warn("feedback sweep failed", "err", err)
+		} else if n > 0 {
+			slog.Info("old feedback deleted", "deleted", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
 func sweepIdempotency(ctx context.Context, st *store.IdempotencyStore) {
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()

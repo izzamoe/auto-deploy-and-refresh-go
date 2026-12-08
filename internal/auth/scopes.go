@@ -104,6 +104,8 @@ var ScopeRegistry = map[string]RouteScope{
 	k("GET", v1+"/apps/:id/service-unit/preview"): {Scope: ScopeAppsRead, AppFrom: AppFromPath, Param: "id"},
 	k("GET", v1+"/apps/:id/service/status"):       {Scope: ScopeAppsRead, AppFrom: AppFromPath, Param: "id"},
 	k("GET", v1+"/apps/:id/context"):              {Scope: ScopeAppsRead, AppFrom: AppFromPath, Param: "id"},    // FR-038
+	k("GET", v1+"/apps/:id/diagnose"):             {Scope: ScopeAppsRead, AppFrom: AppFromPath, Param: "id"},    // FR-040 (the log needs logs:read, the handler checks)
+	k("POST", v1+"/feedback"):                     {Scope: ScopeAny},                                            // FR-060: any valid credential
 	k("GET", v1+"/context"):                       {Scope: ScopeAny},                                            // FR-038: any valid credential orients itself
 	k("GET", v1+"/jobs/:job_id"):                  {Scope: ScopeAppsRead, AppFrom: AppFromJob, Param: "job_id"}, // FR-024
 	k("GET", v1+"/jobs/:job_id/wait"):             {Scope: ScopeAppsRead, AppFrom: AppFromJob, Param: "job_id"}, // FR-026

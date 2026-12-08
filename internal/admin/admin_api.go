@@ -43,6 +43,9 @@ type AdminAPIHandler struct {
 	rollback *ops.Rollback
 	// configApply answers POST /apps/{id}/config/apply; nil: 501.
 	configApply *ops.ConfigApply
+	// feedback answers POST /feedback and diagnose answers GET /apps/{id}/diagnose; nil: 501.
+	feedback *store.FeedbackStore
+	diagnose *ops.Diagnose
 	eventPublisher
 }
 
@@ -1239,6 +1242,8 @@ func RegisterAdminAPIRoutesHertz(h *server.Hertz, handler *AdminAPIHandler, auth
 	api.POST("/apps/:id/deploy", handler.ManualDeployAppHertz)
 	api.POST("/apps/:id/rollback", handler.RollbackAppHertz)     // 003 FR-044
 	api.POST("/apps/:id/config/apply", handler.ApplyConfigHertz) // 003 FR-049
+	api.GET("/apps/:id/diagnose", handler.DiagnoseAppHertz)      // 003 FR-040
+	api.POST("/feedback", handler.SubmitFeedbackHertz)           // 003 FR-060
 	api.GET("/history", handler.ListHistoryHertz)
 	api.POST("/history/:id/retry", handler.RetryHistoryJobHertz)
 	api.POST("/jobs/:job_id/cancel", handler.CancelJobHertz)

@@ -15,7 +15,7 @@ const (
 
 // noLegacyAlias lists endpoints that are new in v1: they never existed under the
 // pre-v1 prefix, so there is nothing to keep working.
-var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions", "/audit", "/context", "/proposals"}
+var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions", "/audit", "/context", "/proposals", "/feedback"}
 
 // noLegacyAliasRoutes lists single routes ("METHOD /rest") added by 003 on a path that
 // does have a pre-v1 alias for its older methods (PATCH next to GET/PUT env): only the
@@ -28,6 +28,7 @@ var noLegacyAliasRoutes = map[string]bool{
 	"GET /apps/:id/context":           true, // 003 FR-038
 	"POST /apps/:id/rollback":         true, // 003 FR-044
 	"POST /apps/:id/config/apply":     true, // 003 FR-049
+	"GET /apps/:id/diagnose":          true, // 003 FR-040
 }
 
 // RegisterLegacyAPIAliases keeps the pre-v1 paths (/admin/api/*) working for ONE

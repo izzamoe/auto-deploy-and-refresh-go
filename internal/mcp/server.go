@@ -11,6 +11,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/izzamoe/auto-deploy/internal/auth"
+	"github.com/izzamoe/auto-deploy/internal/httpx"
 )
 
 // MaxBodyBytes bounds one request body (a manifest is at most 64 KiB, contracts/mcp-tools.md
@@ -294,6 +295,13 @@ func (s *Server) callTool(ctx context.Context, c *app.RequestContext, p auth.Pri
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = json.RawMessage(`{}`)
 	}
+	// What the audit row of a mutating tool needs of the request (the handlers have no request).
+	ctx = withCallInfo(ctx, CallInfo{
+		RequestID:    httpx.FromContext(c),
+		IP:           s.cfg.ClientIPs.FromContext(c),
+		AgentName:    auth.CleanAgentHeader(string(c.GetHeader("X-Agent-Name"))),
+		AgentSession: auth.CleanAgentHeader(string(c.GetHeader("X-Agent-Session"))),
+	})
 	res, err := s.tools.Call(ctx, p, tool, args)
 	if err != nil {
 		// A bug, not a tool error: the cause stays in the log (its type only; a message may
