@@ -14,7 +14,10 @@ const (
 	OutcomeDuplicate    AdmissionOutcome = "duplicate"
 	OutcomeQueued       AdmissionOutcome = "queued"
 	OutcomeOK           AdmissionOutcome = "ok"
-	OutcomeError        AdmissionOutcome = "error"
+	// OutcomeStagingNotPassed: the app requires the pass of its staging app for the tag
+	// (003 O, FR-057); nothing was queued.
+	OutcomeStagingNotPassed AdmissionOutcome = "staging_not_passed"
+	OutcomeError            AdmissionOutcome = "error"
 )
 
 // ErrQueueFull is the Error of an OutcomeError caused by a full deploy queue; its text
@@ -53,6 +56,13 @@ func (s *AdmissionService) Admit(bearerToken, tag string) AdmissionResult {
 
 	if tag == "" {
 		return AdmissionResult{Outcome: OutcomeBadRequest, App: app}
+	}
+
+	if err := s.queue.StagingGate(app, tag); err != nil {
+		if errors.Is(err, store.ErrStagingNotPassed) {
+			return AdmissionResult{Outcome: OutcomeStagingNotPassed, App: app, Tag: tag}
+		}
+		return AdmissionResult{Outcome: OutcomeError, App: app, Tag: tag, Error: err}
 	}
 
 	jobID, err := s.queue.EnqueueWithID(app.ID, tag)

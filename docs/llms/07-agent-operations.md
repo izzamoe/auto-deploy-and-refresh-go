@@ -76,6 +76,11 @@ The actions: `app.create`, `app.register`, `app.delete`, `app.update_sensitive`,
 4. `autodeploy_rollback_to` goes back to the previous release or to a tag that succeeded before;
    the local release cache makes it work without GitHub.
 
+If the app has a staging app and `requireStagingPass`, deploy the tag to the staging app first and
+wait until it succeeded: `autodeploy_deploy_and_wait` for production otherwise answers
+`staging_not_passed` and queues nothing (the webhook answers it as a 400). The pairing itself is an
+app setting of the owner (`stagingAppId`, `requireStagingPass`).
+
 A new binary must stay healthy for the app's `startupTimeoutSec` (5 to 300 seconds, default 30)
 before the deploy succeeds; with `soakSec` set it is then watched for that long and any restart
 rolls it back. A service that restarts itself in a loop outside a deploy is reported to the
@@ -127,5 +132,6 @@ snippet. Repeating the call never creates a second app or a new secret.
 | `proposal_expired` | The 30 minutes passed. | Propose again. |
 | `proposal_already_executed` | It was run already. | Read the result with `autodeploy_get_proposal`. |
 | `validation_failed` | A field is wrong; the answer names the field. | Fix the field. |
+| `staging_not_passed` | The app requires its staging app to have run this tag successfully. | Deploy the tag to the staging app first and wait for it. |
 | `idempotency_conflict` | The same `idempotencyKey` came with other arguments. | Use a new key. |
 | `rate_limited` | Too many mutating calls (60 a minute per token). | Wait and try again. |

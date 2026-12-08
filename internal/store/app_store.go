@@ -338,14 +338,47 @@ func (p AppPolicy) ValidatePolicy() error {
 	return nil
 }
 
+// CheckStagingPair checks the staging app of appID (appID is "" for an app being created):
+// it is another app that exists and has no staging app of its own, and an app that is the
+// staging app of another one has none either (no chain, no loop; data-model §1.10, FR-057).
+// An empty stagingID (no staging app) is always valid. Every failure wraps ErrInvalidAppPolicy.
+func (s *AppStore) CheckStagingPair(appID, stagingID string) error {
+	if stagingID == "" {
+		return nil
+	}
+	if stagingID == appID {
+		return fmt.Errorf("%w: stagingAppId cannot be the app itself", ErrInvalidAppPolicy)
+	}
+	var theirs string
+	switch err := s.db.QueryRow(`SELECT staging_app_id FROM apps WHERE id = ?`, stagingID).Scan(&theirs); {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("%w: stagingAppId names no app", ErrInvalidAppPolicy)
+	case err != nil:
+		return fmt.Errorf("app_store: staging app: %w", err)
+	}
+	if theirs != "" {
+		return fmt.Errorf("%w: the staging app has a staging app itself", ErrInvalidAppPolicy)
+	}
+	if appID != "" {
+		var staged int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM apps WHERE staging_app_id = ?`, appID).Scan(&staged); err != nil {
+			return fmt.Errorf("app_store: staging pair: %w", err)
+		}
+		if staged > 0 {
+			return fmt.Errorf("%w: the app is the staging app of another app", ErrInvalidAppPolicy)
+		}
+	}
+	return nil
+}
+
 // UpdatePolicy replaces the phase-3 deploy policy of one app. An app cannot be its
-// own staging app.
+// own staging app; the staging app must pass CheckStagingPair.
 func (s *AppStore) UpdatePolicy(id string, p AppPolicy) error {
 	if err := p.ValidatePolicy(); err != nil {
 		return err
 	}
-	if p.StagingAppID == id {
-		return fmt.Errorf("%w: stagingAppId cannot be the app itself", ErrInvalidAppPolicy)
+	if err := s.CheckStagingPair(id, p.StagingAppID); err != nil {
+		return err
 	}
 	result, err := s.db.Exec(
 		`UPDATE apps SET startup_timeout_sec = ?, soak_sec = ?, staging_app_id = ?, require_staging_pass = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -437,6 +470,9 @@ func (s *AppStore) CreateWithConfig(in CreateAppInput) (*App, error) {
 
 	if in.Policy != nil {
 		if err := in.Policy.ValidatePolicy(); err != nil {
+			return nil, err
+		}
+		if err := s.CheckStagingPair("", in.Policy.StagingAppID); err != nil {
 			return nil, err
 		}
 	}

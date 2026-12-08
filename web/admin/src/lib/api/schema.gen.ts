@@ -877,6 +877,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/llms/07-agent-operations.md": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** BARU 003 (FR-057/T102): panduan operasi untuk agent (markdown), dibangkitkan dari build yang berjalan: daftar tool MCP, scope, usulan, deploy dan pemulihan. Publik, tanpa autentikasi; sama dengan bagian ke-7 /llms-full.txt. */
+        get: operations["getAgentOperationsGuide"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhook": {
         parameters: {
             query?: never;
@@ -1270,6 +1287,10 @@ export interface components {
             startupTimeoutSec?: number;
             /** @description Kosong pada update = tetap; pada create default 0 */
             soakSec?: number;
+            /** @description FR-057. Id app staging (app lain yang ada dan tidak punya staging sendiri, bukan diri sendiri); string kosong = hapus pasangan; tidak disebut = tetap (update) atau kosong (create). */
+            stagingAppId?: string;
+            /** @description FR-057. Butuh stagingAppId. Deploy (admin, retry, MCP) hanya untuk tag yang sudah sukses di app staging (soak termasuk); selain itu 409 staging_not_passed. /webhook menjawab 400 staging_not_passed agar enum status WebhookResult tetap. */
+            requireStagingPass?: boolean;
             isSelf?: boolean;
         };
         AppCreateRequest: components["schemas"]["AppFields"] & {
@@ -2387,7 +2408,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable) */
+            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable); atau staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses (soak termasuk); tidak ada job dibuat */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3787,6 +3808,26 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getAgentOperationsGuide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Panduan dalam markdown */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+        };
+    };
     webhookDeploy: {
         parameters: {
             query?: never;
@@ -3823,7 +3864,7 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResult"];
                 };
             };
-            /** @description Tag kosong/tidak valid */
+            /** @description Tag kosong/tidak valid; atau code staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses, tidak ada job dibuat. Dijawab 400 (bukan 409 seperti API admin) agar enum status WebhookResult tetap. */
             400: {
                 headers: {
                     [name: string]: unknown;

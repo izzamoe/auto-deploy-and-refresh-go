@@ -116,6 +116,10 @@ type adminAPIAppRequest struct {
 	// the default (create: 30 s startup, no soak).
 	StartupTimeoutSec *int `json:"startupTimeoutSec"`
 	SoakSec           *int `json:"soakSec"`
+	// Staging pair (FR-057): absent keeps the stored value (update) or takes the default
+	// (create: none). An empty stagingAppId clears the pair.
+	StagingAppID       *string `json:"stagingAppId"`
+	RequireStagingPass *bool   `json:"requireStagingPass"`
 	// EnvVars and Args are accepted by create only (FR-028): the app, its env and its
 	// args are written in one transaction. update ignores them (own endpoints).
 	EnvVars []adminAPIEnvVarRequest `json:"envVars"`
@@ -356,7 +360,31 @@ func policyFrom(body adminAPIAppRequest, base store.AppPolicy) store.AppPolicy {
 	if body.SoakSec != nil {
 		base.SoakSec = *body.SoakSec
 	}
+	if body.StagingAppID != nil {
+		base.StagingAppID = *body.StagingAppID
+	}
+	if body.RequireStagingPass != nil {
+		base.RequireStagingPass = *body.RequireStagingPass
+	}
 	return base
+}
+
+// stagingPairErrors checks the staging pair of appID (appID is "" for an app being created) in
+// the policy the request would leave: a staging app is another existing app that has none of
+// its own, and requireStagingPass needs one (FR-057). It only looks when the request mentions
+// the pair, so an update of something else never fails on a pair stored earlier.
+func (h *AdminAPIHandler) stagingPairErrors(appID string, body adminAPIAppRequest, pol store.AppPolicy) []httpx.FieldError {
+	if body.StagingAppID == nil && body.RequireStagingPass == nil {
+		return nil
+	}
+	if pol.RequireStagingPass && pol.StagingAppID == "" {
+		return []httpx.FieldError{{Field: "requireStagingPass", Code: httpx.CodeValidationFailed, Message: "requireStagingPass needs a stagingAppId"}}
+	}
+	if err := h.store.CheckStagingPair(appID, pol.StagingAppID); err != nil {
+		return []httpx.FieldError{{Field: "stagingAppId", Code: httpx.CodeValidationFailed,
+			Message: "The staging app must be another existing app that has no staging app itself"}}
+	}
+	return nil
 }
 
 // defaultPolicy is the policy of a new app: the v1.18.0 behavior (30 s gate, no soak).
@@ -587,6 +615,7 @@ func (h *AdminAPIHandler) CreateAppHertz(ctx context.Context, c *app.RequestCont
 	errs := validateAdminAPIAppRequest(body, false)
 	errs = append(errs, validateAdminAPIAppConfig(body)...)
 	errs = append(errs, validateAdminAPIAppSettings(body)...)
+	errs = append(errs, h.stagingPairErrors("", body, policyFrom(body, defaultPolicy))...)
 	if len(errs) > 0 {
 		writeAdminAPIFieldErrorsHertz(c, errs)
 		return
@@ -700,8 +729,10 @@ func (h *AdminAPIHandler) UpdateAppHertz(ctx context.Context, c *app.RequestCont
 		return
 	}
 
+	currentPolicy := store.AppPolicy{StartupTimeoutSec: app.StartupTimeoutSec, SoakSec: app.SoakSec, StagingAppID: app.StagingAppID, RequireStagingPass: app.RequireStagingPass}
 	errs := validateAdminAPIAppRequest(body, false)
 	errs = append(errs, validateAdminAPIAppSettings(body)...)
+	errs = append(errs, h.stagingPairErrors(id, body, policyFrom(body, currentPolicy))...)
 	if len(errs) > 0 {
 		writeAdminAPIFieldErrorsHertz(c, errs)
 		return
@@ -731,8 +762,7 @@ func (h *AdminAPIHandler) UpdateAppHertz(ctx context.Context, c *app.RequestCont
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Internal error updating app")
 		return
 	}
-	if body.StartupTimeoutSec != nil || body.SoakSec != nil {
-		currentPolicy := store.AppPolicy{StartupTimeoutSec: app.StartupTimeoutSec, SoakSec: app.SoakSec, StagingAppID: app.StagingAppID, RequireStagingPass: app.RequireStagingPass}
+	if body.StartupTimeoutSec != nil || body.SoakSec != nil || body.StagingAppID != nil || body.RequireStagingPass != nil {
 		if err := h.store.UpdatePolicy(id, policyFrom(body, currentPolicy)); err != nil {
 			logHandlerError(c, "update app policy failed", err)
 			writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Internal error updating app")
@@ -1002,6 +1032,9 @@ func (h *AdminAPIHandler) writeDeployError(c *app.RequestContext, err error, dis
 		// B15: a malformed tag is the caller's mistake (400 invalid_tag), never a 500,
 		// and the validation detail is not echoed back.
 		writeError(c, consts.StatusBadRequest, httpx.CodeInvalidTag, "Invalid tag")
+	case errors.Is(err, ops.ErrStagingNotPassed):
+		// 003 FR-057: the app requires the pass of its staging app for this tag.
+		writeError(c, consts.StatusConflict, httpx.CodeStagingNotPassed, "This tag has not passed on the staging app")
 	case errors.Is(err, store.ErrDuplicate):
 		writeDuplicateJob(c, err, duplicateMsg)
 	case errors.Is(err, store.ErrQueueFull):

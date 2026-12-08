@@ -167,6 +167,9 @@ func admit(c *app.RequestContext, adm Admitter, authHeader string, unauthorized 
 			} else {
 				fail(c, consts.StatusBadRequest, httpx.CodeInvalidTag, "invalid tag")
 			}
+		case admission.OutcomeStagingNotPassed:
+			// 003 FR-057: 400 (not 409) so that the status enum of the webhook contract stays.
+			fail(c, consts.StatusBadRequest, httpx.CodeStagingNotPassed, "this tag has not passed on the staging app")
 		case admission.OutcomeDuplicate:
 			c.JSON(consts.StatusOK, jobResponse("duplicate", body.Tag, result.JobID))
 		case admission.OutcomeQueued:

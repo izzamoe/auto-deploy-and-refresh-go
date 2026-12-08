@@ -415,7 +415,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable)"
+          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable); atau staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses (soak termasuk); tidak ada job dibuat"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1423,6 +1423,18 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /llms/07-agent-operations.md:
+    get:
+      tags: [system]
+      operationId: getAgentOperationsGuide
+      summary: "BARU 003 (FR-057/T102): panduan operasi untuk agent (markdown), dibangkitkan dari build yang berjalan: daftar tool MCP, scope, usulan, deploy dan pemulihan. Publik, tanpa autentikasi; sama dengan bagian ke-7 /llms-full.txt."
+      security: []
+      responses:
+        "200":
+          description: Panduan dalam markdown
+          content:
+            text/markdown:
+              schema: { type: string }
   /webhook:
     post:
       tags: [webhook]
@@ -1453,7 +1465,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
         "400":
-          description: Tag kosong/tidak valid
+          description: "Tag kosong/tidak valid; atau code staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses, tidak ada job dibuat. Dijawab 400 (bukan 409 seperti API admin) agar enum status WebhookResult tetap."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
@@ -2081,6 +2093,8 @@ components:
         requireDigest: { type: boolean }
         startupTimeoutSec: { type: integer, minimum: 5, maximum: 300, description: "Kosong pada update = tetap; pada create default 30" }
         soakSec: { type: integer, minimum: 0, maximum: 600, description: "Kosong pada update = tetap; pada create default 0" }
+        stagingAppId: { type: string, description: "FR-057. Id app staging (app lain yang ada dan tidak punya staging sendiri, bukan diri sendiri); string kosong = hapus pasangan; tidak disebut = tetap (update) atau kosong (create)." }
+        requireStagingPass: { type: boolean, description: "FR-057. Butuh stagingAppId. Deploy (admin, retry, MCP) hanya untuk tag yang sudah sukses di app staging (soak termasuk); selain itu 409 staging_not_passed. /webhook menjawab 400 staging_not_passed agar enum status WebhookResult tetap." }
         isSelf: { type: boolean }
     AppCreateRequest:
       allOf:

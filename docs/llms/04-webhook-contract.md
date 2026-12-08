@@ -30,11 +30,18 @@ and target service all come from the app's stored configuration, not from the re
 | --- | --- | --- | --- |
 | 202 | `queued` | Accepted; the deploy runs in the background. The body names the new job. | Wait on `waitUrl`. |
 | 200 | `duplicate` | This tag is already queued or running for this app. The body names that job. | Wait on `waitUrl` — it is not an error. |
-| 400 | `error` | Body unparseable, or `tag` missing/empty (only once the token is accepted). | Fail; the request is malformed. |
+| 400 | `error` | Body unparseable, or `tag` missing/empty (only once the token is accepted). With `code` `staging_not_passed`: this app requires its staging app to have run the tag to a successful end first (see below), and nothing was queued. | Fail; the request is malformed, or deploy the tag to the staging app first. |
 | 401 | `error` | No `Bearer` prefix, or no enabled app matches the token hash. The token is checked before the body is read. | Fail; the token is wrong or was rotated. |
 | 429 | `error` | Too many failed authentications from this address (30 per minute); carries `Retry-After`. Requests with a valid token are not counted. | Fix the token; retry after the delay. |
 | 503 | `error` | The app's queue is full (default 10 pending). | Back off and retry; do not fail hard. |
 | 500 | `error` | Internal failure while enqueueing. The body is the fixed `internal error`; details are in the server log. | Retry once, then fail. |
+
+**Staging before production.** An owner can pair an app with a staging app and turn on
+`requireStagingPass`. A deploy of that app (webhook, admin, retry or MCP) is then accepted only
+for a tag that the staging app has already deployed successfully — the soak window included, and
+not rolled back. Anything else is refused and queues nothing: `staging_not_passed`, as a 400 here
+(so the `status` values above stay the same) and as a 409 in the admin API. Run the staging
+deploy first and wait for it, then deploy production.
 
 Every error body also carries a machine-readable `code` (for example `rate_limited`,
 `internal_error`) and every response an `X-Request-ID` header; clients that ignore both keep

@@ -134,6 +134,8 @@ func mapOpsError(err error) CallResult {
 		return toolError("app_disabled", "The app is disabled", "Ask the owner to enable the app.", false)
 	case errors.Is(err, ops.ErrRollbackTargetInvalid):
 		return toolError("rollback_target_invalid", "The target is not a release that ran successfully on this app", "Use previous, or a tag from autodeploy_get_app_context recentJobs that succeeded.", false)
+	case errors.Is(err, ops.ErrStagingNotPassed):
+		return toolError("staging_not_passed", "This tag has not passed on the staging app", "Deploy the tag to the staging app first and wait until it succeeded.", false)
 	case errors.Is(err, store.ErrInvalidTag):
 		return toolError("invalid_tag", "Invalid tag", "", false)
 	case errors.Is(err, store.ErrQueueFull):

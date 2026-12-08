@@ -12,6 +12,7 @@ type DeployQueue interface {
 	EnqueueManualWithID(appID, tag string) (string, error)
 	CreateRetryJob(originalJobID, appID, tag string) (string, error)
 	GetJob(jobID string) (*store.JobRecord, error)
+	StagingGate(app *store.App, tag string) error
 }
 
 // AppSource reads apps.
@@ -43,6 +44,9 @@ func (d *Deploy) Manual(appID, tag string) (string, error) {
 	if tag == "" {
 		return "", &ValidationError{Fields: []FieldError{{Message: "Tag is required"}}}
 	}
+	if err := checkPromotion(d.queue, app, tag); err != nil {
+		return "", err
+	}
 	return d.queue.EnqueueManualWithID(appID, tag)
 }
 
@@ -59,6 +63,9 @@ func (d *Deploy) Retry(jobID string) (appID, retryJobID string, err error) {
 	if !app.Enabled {
 		return app.ID, "", ErrAppDisabled
 	}
+	if err := checkPromotion(d.queue, app, job.Tag); err != nil {
+		return app.ID, "", err
+	}
 	retryJobID, err = d.queue.CreateRetryJob(jobID, app.ID, job.Tag)
 	if err != nil {
 		return app.ID, "", fmt.Errorf("retry job %s: %w", jobID, err)
@@ -71,5 +78,5 @@ func IsClientRefusal(err error) bool {
 	var ve *ValidationError
 	return errors.Is(err, ErrNotFound) || errors.Is(err, ErrAppDisabled) ||
 		errors.Is(err, store.ErrInvalidTag) || errors.Is(err, store.ErrDuplicate) ||
-		errors.Is(err, store.ErrQueueFull) || errors.As(err, &ve)
+		errors.Is(err, store.ErrQueueFull) || errors.Is(err, ErrStagingNotPassed) || errors.As(err, &ve)
 }
