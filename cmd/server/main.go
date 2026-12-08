@@ -24,8 +24,8 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/config"
 	"github.com/izzamoe/auto-deploy/internal/coordinator"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
-	"github.com/izzamoe/auto-deploy/internal/events"
 	"github.com/izzamoe/auto-deploy/internal/download"
+	"github.com/izzamoe/auto-deploy/internal/events"
 	"github.com/izzamoe/auto-deploy/internal/github"
 	"github.com/izzamoe/auto-deploy/internal/llmstxt"
 	"github.com/izzamoe/auto-deploy/internal/mcp"
@@ -423,6 +423,9 @@ func main() {
 	})
 	proposalsHandler := admin.NewProposalsHandler(proposalsSvc, accountHandler.Reauth()) // 003 F: the password check of a highest approval shares the account limiter
 	proposalsHandler.StartSweeper(ctx, time.Minute)
+	startCrashloopWatch(ctx, appStore, q, ops.NewCrashloopNotifier(func() ops.Notifier { return coord }, func(appID, text string) string {
+		return secretSource.Redactor(appID).Redact(text) // the notice names the app and unit only; the redactor is the same backstop
+	}))
 	serviceUnitHandler.SetSecretSource(secretSource)
 	systemLogsHandler.SetSecretSource(secretSource)
 	// Protocol-3 mutation events (specs/002 plan.md section 4): every handler publishes

@@ -154,6 +154,17 @@ func (q *DeployQueue) InvalidateActiveJobsCache() {
 	q.activeCacheMu.Unlock()
 }
 
+// HasRunningJob reports whether a deploy of appID is running now (in progress or being
+// canceled). A job that only waits in the queue is not running. A read error counts as
+// "running": the crash-loop watcher then skips the app for one round instead of guessing.
+func (q *DeployQueue) HasRunningJob(appID string) bool {
+	var one int
+	err := q.db.QueryRow(
+		`SELECT 1 FROM deploy_jobs WHERE app_id = ? AND status IN ('in_progress', 'cancel_requested') LIMIT 1`, appID,
+	).Scan(&one)
+	return !errors.Is(err, sql.ErrNoRows) // a row, or a read error (see above), is "running"
+}
+
 func generateJobID() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {

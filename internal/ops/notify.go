@@ -84,6 +84,53 @@ func proposalMessage(baseURL string, v ProposalView) string {
 	return b.String()
 }
 
+// CrashloopNotice is one crash-loop detection outside a deploy window (003 J, FR-054).
+type CrashloopNotice struct {
+	AppID    string
+	AppName  string
+	Service  string
+	Restarts int // restarts since the last notice
+	Total    int // NRestarts now
+}
+
+// CrashloopNotifier tells the owner that a service restarts itself in a loop. It only informs:
+// the watcher that feeds it never rolls back, and the message says so.
+type CrashloopNotifier struct {
+	current func() Notifier
+	redact  func(appID, text string) string
+}
+
+// NewCrashloopNotifier builds the notifier. current returns the notifier in use now; redact
+// scrubs the text of an app (nil = no extra redaction).
+func NewCrashloopNotifier(current func() Notifier, redact func(appID, text string) string) *CrashloopNotifier {
+	return &CrashloopNotifier{current: current, redact: redact}
+}
+
+// Crashloop sends the notice. It never blocks the watcher and never fails.
+func (n *CrashloopNotifier) Crashloop(c CrashloopNotice) {
+	if n == nil || n.current == nil {
+		return
+	}
+	notifier := n.current()
+	if notifier == nil {
+		return
+	}
+	text := crashloopMessage(c)
+	if n.redact != nil {
+		text = n.redact(c.AppID, text)
+	}
+	notifier.Notify(text)
+}
+
+func crashloopMessage(c CrashloopNotice) string {
+	name := oneLine(c.AppName, maxNotifyNameRunes)
+	if name == "" {
+		name = oneLine(c.AppID, maxNotifyNameRunes)
+	}
+	return fmt.Sprintf("🚨 %s (%s) looks like a crash loop: it restarted itself %d time(s) outside a deploy (counter now %d). No rollback was made; check the service log.",
+		name, oneLine(c.Service, maxNotifyNameRunes), c.Restarts, c.Total)
+}
+
 // approvalsLink is the Approvals page of the proposal. Only an http(s) origin is used; any
 // other value (or none) gives the path alone.
 func approvalsLink(baseURL, id string) string {
