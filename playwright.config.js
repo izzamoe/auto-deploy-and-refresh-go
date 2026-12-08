@@ -35,6 +35,8 @@ module.exports = defineConfig({
     // topic filtering); the idle window alone is 65 s.
     // 003 T078: the Approvals page (propose as an agent, decide as the owner).
     { name: 'approvals', testMatch: /approvals\.spec\.ts$/, timeout: 120_000 },
+    // Addendum 003-C T134: the Change logs page (installed version marked, loaded on open).
+    { name: 'changelog', testMatch: /changelog\.spec\.ts$/, timeout: 120_000 },
     { name: 'realtime', testMatch: /realtime\.spec\.ts$/, timeout: 300_000 }
   ],
   expect: {
