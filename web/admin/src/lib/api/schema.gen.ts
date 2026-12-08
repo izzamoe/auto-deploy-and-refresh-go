@@ -492,6 +492,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar usulan (sesi: semua; token: buatannya sendiri) */
+        get: operations["listProposals"];
+        put?: never;
+        /** Buat usulan aksi berbahaya (token scoped dengan dangerous atau secrets:write; FR-030..FR-032) */
+        post: operations["createProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getProposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}/approve": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sesi saja + CSRF; kelas highest butuh password (FR-033) */
+        post: operations["approveProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}/reject": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rejectProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Token pembuat saja; single-use; anti-TOCTOU (FR-034). Replay Idempotency-Key untuk eksekusi app.create/app.register yang SUDAH selesai -> 200 dengan hasil tanpa webhookSecret (rahasia hanya ditampilkan sekali; field secretShownOnce true) */
+        post: operations["executeProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/jobs/{jobId}": {
         parameters: {
             query?: never;
@@ -1175,6 +1273,10 @@ export interface components {
             /** Format: date-time */
             finishedAt?: string | null;
         };
+        ProposalApproveRequest: {
+            /** @description Wajib untuk kelas highest (re-auth) */
+            password?: string;
+        };
         /** @enum {string} */
         ProposalStatus: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
         Proposal: {
@@ -1340,6 +1442,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Usulan kedaluwarsa (proposal_expired) */
+        Gone: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Terlalu banyak percobaan */
         RateLimited: {
             headers: {
@@ -1381,6 +1492,7 @@ export interface components {
     parameters: {
         AppId: string;
         JobId: string;
+        ProposalId: string;
         /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
         XAdminRequest: "true";
         /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
@@ -2534,6 +2646,180 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listProposals: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ProposalStatus"];
+                appId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        proposals: components["schemas"]["Proposal"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Dibuat */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProposalApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+        };
+    };
+    rejectProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    executeProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dieksekusi */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        proposal: components["schemas"]["Proposal"];
+                        result?: Record<string, never>;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
         };
     };
     getJob: {

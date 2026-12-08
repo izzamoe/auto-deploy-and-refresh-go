@@ -87,6 +87,10 @@ func AuditBackground(event string, attrs ...any) {
 				e.AppID = s
 				continue
 			}
+			if s, ok := red[i+1].(string); ok && key == "proposalId" {
+				e.ProposalID = s
+				continue
+			}
 			params[key] = red[i+1]
 		}
 		e.ParamsJSON = paramsJSON(params)

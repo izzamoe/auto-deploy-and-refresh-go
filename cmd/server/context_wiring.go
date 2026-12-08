@@ -60,3 +60,21 @@ func contextReleases(lister releaseLister) func(ctx context.Context, app store.A
 		return out, nil
 	}
 }
+
+// pendingProposals lists the pending proposals the grant may see for the agent context: a
+// token sees the ones it made, a session all of them. nil service (not wired): none.
+func pendingProposals(p *ops.Proposals, g ops.Grant) []any {
+	if p == nil {
+		return nil
+	}
+	views, err := p.List(ops.Caller{Scoped: g.Kind == store.TokenKindScoped, TokenID: g.TokenID, Scopes: g.Scopes, AppIDs: g.AppIDs},
+		ops.ProposalListFilter{Status: store.ProposalPending})
+	if err != nil {
+		return nil
+	}
+	out := make([]any, 0, len(views))
+	for i := range views {
+		out = append(out, views[i])
+	}
+	return out
+}

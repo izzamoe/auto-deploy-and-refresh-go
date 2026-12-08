@@ -39,12 +39,12 @@ func grantOf(p auth.Principal, ok bool) ops.Grant {
 		return ops.Grant{Kind: store.TokenKindLegacyFull, AppIDs: []string{"*"}}
 	}
 	if p.IsScoped() {
-		return ops.Grant{TokenName: p.TokenName, TokenPrefix: "", Kind: store.TokenKindScoped,
+		return ops.Grant{TokenID: p.TokenID, TokenName: p.TokenName, TokenPrefix: "", Kind: store.TokenKindScoped,
 			Scopes: p.Scopes, AppIDs: p.AppIDs, ExpiresAt: p.TokenExpiresAt}
 	}
 	g := ops.Grant{Kind: store.TokenKindLegacyFull, Scopes: auth.AllScopes(), AppIDs: []string{"*"}}
 	if p.Kind == auth.KindToken {
-		g.TokenName, g.ExpiresAt = p.TokenName, p.TokenExpiresAt
+		g.TokenID, g.TokenName, g.ExpiresAt = p.TokenID, p.TokenName, p.TokenExpiresAt
 	}
 	return g
 }

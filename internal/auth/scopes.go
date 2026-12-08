@@ -143,6 +143,15 @@ var ScopeRegistry = map[string]RouteScope{
 	k("POST", v1+"/github"):                         {Scope: ScopeDangerous, Dangerous: true, ProposalAction: "github.config"},
 	k("POST", v1+"/telegram"):                       {Scope: ScopeDangerous, Dangerous: true, ProposalAction: "telegram.config"},
 
+	// Proposals (003 F, contracts/proposals.md §3). Creating needs dangerous, or secrets:write
+	// for the secret variable actions: a rule on the ACTION, so internal/ops decides it. Execute
+	// re-checks the same scope and the app grant against the creator token. approve and reject
+	// are session-only (SessionOnlyRoutes).
+	k("POST", v1+"/proposals"):                      {Scope: ScopeAny},
+	k("GET", v1+"/proposals"):                       {Scope: ScopeAppsRead},
+	k("GET", v1+"/proposals/:proposal_id"):          {Scope: ScopeAppsRead},
+	k("POST", v1+"/proposals/:proposal_id/execute"): {Scope: ScopeAny},
+
 	// 404 catch-alls of the v1 namespace: they reveal nothing.
 	k("GET", v1):             {Scope: ScopeAny},
 	k("POST", v1):            {Scope: ScopeAny},
@@ -179,6 +188,9 @@ var SessionOnlyRoutes = map[string]bool{
 	k("POST", v1+"/account/username"):            true,
 	k("POST", v1+"/account/sessions/revoke-all"): true,
 	k("POST", v1+"/apps/:id/env/:name/reveal"):   true, // FR-011, Q14
+	// The owner decides proposals; a token never approves what it proposed (FR-033).
+	k("POST", v1+"/proposals/:proposal_id/approve"): true,
+	k("POST", v1+"/proposals/:proposal_id/reject"):  true,
 }
 
 // WebhookSecretRoutes authenticate with the per-app webhook secret in the handler.

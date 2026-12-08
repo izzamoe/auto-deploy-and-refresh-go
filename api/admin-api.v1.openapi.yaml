@@ -17,6 +17,7 @@ tags:
   - name: stats
   - name: webhook
   - name: deploy-token
+  - name: proposals
 security:
   - sessionCookie: []
   - bearerToken: []
@@ -834,6 +835,133 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/proposals:
+    get:
+      tags: [proposals]
+      operationId: listProposals
+      summary: "Daftar usulan (sesi: semua; token: buatannya sendiri)"
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ProposalStatus" }
+        - { name: appId, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposals]
+                properties:
+                  proposals:
+                    type: array
+                    items: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [proposals]
+      operationId: createProposal
+      summary: "Buat usulan aksi berbahaya (token scoped dengan dangerous atau secrets:write; FR-030..FR-032)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProposalCreateRequest" }
+      responses:
+        "201":
+          description: Dibuat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/proposals/{proposalId}:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+    get:
+      tags: [proposals]
+      operationId: getProposal
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/proposals/{proposalId}/approve:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+      - $ref: "#/components/parameters/XAdminRequest"
+    post:
+      tags: [proposals]
+      operationId: approveProposal
+      summary: "Sesi saja + CSRF; kelas highest butuh password (FR-033)"
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProposalApproveRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /admin/api/v1/proposals/{proposalId}/reject:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+      - $ref: "#/components/parameters/XAdminRequest"
+    post:
+      tags: [proposals]
+      operationId: rejectProposal
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/api/v1/proposals/{proposalId}/execute:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+    post:
+      tags: [proposals]
+      operationId: executeProposal
+      summary: "Token pembuat saja; single-use; anti-TOCTOU (FR-034). Replay Idempotency-Key untuk eksekusi app.create/app.register yang SUDAH selesai -> 200 dengan hasil tanpa webhookSecret (rahasia hanya ditampilkan sekali; field secretShownOnce true)"
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Dieksekusi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposal]
+                properties:
+                  proposal: { $ref: "#/components/schemas/Proposal" }
+                  result: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
   /admin/api/v1/jobs/{jobId}:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -1174,6 +1302,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ProposalId:
+      name: proposalId
+      in: path
+      required: true
+      schema: { type: string }
     XAdminRequest:
       name: X-Admin-Request
       in: header
@@ -1227,6 +1360,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
       description: Konflik (duplikat)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Gone:
+      description: "Usulan kedaluwarsa (proposal_expired)"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1857,6 +1995,11 @@ components:
         rolledBack: { type: boolean }
         createdAt: { type: string, format: date-time }
         finishedAt: { type: [string, "null"], format: date-time }
+    ProposalApproveRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        password: { type: string, description: "Wajib untuk kelas highest (re-auth)" }
     ProposalStatus:
       type: string
       enum: [pending, approved, rejected, expired, executed, failed]

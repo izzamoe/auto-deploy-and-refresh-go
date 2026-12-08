@@ -20,6 +20,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/cancel"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
 )
@@ -75,6 +76,8 @@ func newAuditEnv(t *testing.T) *auditEnv {
 	must(t, err)
 	audit, err := store.NewAuditStore(db)
 	must(t, err)
+	proposalStore, err := store.NewProposalStore(db)
+	must(t, err)
 	t.Cleanup(auth.SetAuditSink(audit))
 
 	user, err := users.CreateUser("admin", "correct-horse-battery-staple", false)
@@ -115,6 +118,7 @@ func newAuditEnv(t *testing.T) *auditEnv {
 		Releases:    admin.NewReleasesHandler(apps, gh),
 		ServiceUnit: admin.NewServiceUnitAdminHandler(apps, envStore, argsStore),
 		SystemLogs:  admin.NewSystemLogsHandler("auto-deploy.service"),
+		Proposals:   admin.NewProposalsHandler(ops.NewProposals(ops.ProposalsConfig{Store: proposalStore, Apps: apps}), auth.NewReauth(users, 5, 15*time.Minute, nil)),
 	})
 
 	e := &auditEnv{h: h, db: db, secret: "audit-webhook-secret-0123456789abcdef", cookie: mgr.CookieName() + "=" + iss.Token}

@@ -74,7 +74,9 @@ func writeEnvError(c *app.RequestContext, err error, loadMsg string) {
 	case errors.Is(err, ops.ErrNotFound):
 		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "App not found")
 	case errors.Is(err, ops.ErrApprovalRequired):
-		writeSecretApprovalRequired(c)
+		var ar *ops.ApprovalRequiredError
+		errors.As(err, &ar)
+		writeSecretApprovalRequired(c, ar)
 	case errors.As(err, &ve):
 		fields := make([]httpx.FieldError, 0, len(ve.Fields))
 		for _, f := range ve.Fields {
@@ -145,9 +147,22 @@ func (h *AppEnvHandler) SaveAppEnvHertz(ctx context.Context, c *app.RequestConte
 	c.JSON(consts.StatusOK, map[string]any{"status": "updated", "envVars": envVarsToJSON(res.Vars)})
 }
 
-func writeSecretApprovalRequired(c *app.RequestContext) {
-	// proposeWith is filled when the proposal endpoint exists (phase 2, T075).
-	writeError(c, consts.StatusForbidden, httpx.CodeApprovalRequired, "Changing a secret variable needs the owner's approval")
+// writeSecretApprovalRequired answers 403 approval_required with the proposal that would let the
+// change through (contracts/proposals.md §5): the action and the variable name; the value is a
+// placeholder, never what the caller sent.
+func writeSecretApprovalRequired(c *app.RequestContext, ar *ops.ApprovalRequiredError) {
+	extras := httpx.ErrorExtras{}
+	if ar != nil {
+		params := map[string]any{"name": ar.Name}
+		if ar.Action == "env.secret_set" {
+			params["value"] = "<new value>"
+		}
+		if ar.Mode != "" {
+			params["mode"] = ar.Mode
+		}
+		extras.ProposeWith = auth.ProposeWith(ar.Action, c.Param("id"), params)
+	}
+	httpx.WriteErrorWith(c, consts.StatusForbidden, httpx.CodeApprovalRequired, "Changing a secret variable needs owner approval. Create a proposal.", extras)
 }
 
 // envPatchRequest is EnvPatchRequest (strict, R-B4).

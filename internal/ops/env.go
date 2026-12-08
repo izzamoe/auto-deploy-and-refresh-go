@@ -193,7 +193,7 @@ func (e *Env) Replace(appID string, in []EnvVarInput, c Caller) (*ReplaceResult,
 		}
 		for _, v := range vars {
 			if prev, existed := old[v.Name]; flags[v.Name] && (!existed || prev != v.Value) {
-				return nil, ErrApprovalRequired
+				return nil, &ApprovalRequiredError{Action: "env.secret_set", Name: v.Name}
 			}
 		}
 	}
@@ -270,19 +270,20 @@ func (e *Env) Patch(appID string, p EnvPatch, c Caller, dryRun bool) (*ConfigCha
 		return nil, err
 	}
 	if c.Scoped {
-		for n := range p.Set {
+		// The first offending variable, by name, is the one proposeWith names.
+		for _, n := range sortedKeys(p.Set) {
 			if flags[n] || p.Secret[n] {
-				return nil, ErrApprovalRequired
+				return nil, &ApprovalRequiredError{Action: "env.secret_set", Name: n}
 			}
 		}
-		for _, n := range p.Unset {
+		for _, n := range sortedStrings(p.Unset) {
 			if flags[n] {
-				return nil, ErrApprovalRequired
+				return nil, &ApprovalRequiredError{Action: "env.secret_unset", Name: n}
 			}
 		}
-		for n, secret := range p.Secret {
-			if flags[n] && !secret {
-				return nil, ErrApprovalRequired
+		for _, n := range sortedKeys(p.Secret) {
+			if flags[n] && !p.Secret[n] {
+				return nil, &ApprovalRequiredError{Action: "env.secret_unset", Name: n, Mode: "mark_non_secret"}
 			}
 		}
 	}
@@ -343,6 +344,35 @@ func (e *Env) Patch(appID string, p EnvPatch, c Caller, dryRun bool) (*ConfigCha
 		}
 	}
 	return &result, nil
+}
+
+// ApprovalRequiredError is ErrApprovalRequired with the proposal that would let the change
+// through: the action (env.secret_set | env.secret_unset) and the variable it is about.
+type ApprovalRequiredError struct {
+	Action, Name string
+	// Mode is "mark_non_secret" when the change lowers the secret flag of Name (env.secret_unset
+	// then keeps the variable); empty = remove it.
+	Mode string
+}
+
+func (e *ApprovalRequiredError) Error() string { return ErrApprovalRequired.Error() }
+
+// Is makes errors.Is(err, ErrApprovalRequired) true.
+func (e *ApprovalRequiredError) Is(target error) bool { return target == ErrApprovalRequired }
+
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sortedStrings(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return out
 }
 
 func hasKey(m map[string]string, k string) bool {

@@ -96,6 +96,13 @@ func newProposalFixture(t *testing.T) *proposalFixture {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
+	queue, err := store.NewDeployQueue(db, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Migrate(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := store.NewAdminUserStore(db); err != nil {
 		t.Fatal(err)
 	}

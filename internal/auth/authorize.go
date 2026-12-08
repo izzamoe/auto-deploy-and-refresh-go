@@ -92,12 +92,31 @@ func (m *middleware) authorizeScoped(c *app.RequestContext, p Principal) bool {
 			denyScope(c, []string{ScopeDangerous})
 			return false
 		}
-		// proposeWith is filled when the proposal endpoint exists (phase 2, T075).
-		httpx.WriteError(c, 403, httpx.CodeApprovalRequired, "This action needs the owner's approval")
+		appID := ""
+		if rs.AppFrom == AppFromPath {
+			appID = c.Param(rs.Param)
+		}
+		httpx.WriteErrorWith(c, 403, httpx.CodeApprovalRequired, "This action needs owner approval. Create a proposal.",
+			httpx.ErrorExtras{ProposeWith: ProposeWith(rs.ProposalAction, appID, nil)})
 		c.Abort()
 		return false
 	}
 	return true
+}
+
+// ProposeWith is the request a token makes instead of a dangerous call (contracts/proposals.md
+// §5): POST /admin/api/v1/proposals with the action, the app and the params. params never
+// carries a secret value (a variable's value is a placeholder). The reason is for the agent to
+// fill in.
+func ProposeWith(action, appID string, params map[string]any) map[string]any {
+	if params == nil {
+		params = map[string]any{}
+	}
+	body := map[string]any{"action": action, "params": params, "reason": "<why>"}
+	if appID != "" {
+		body["appId"] = appID
+	}
+	return map[string]any{"method": "POST", "path": v1 + "/proposals", "body": body}
 }
 
 // appOf returns the app a request acts on; known=false when it cannot be resolved

@@ -38,7 +38,7 @@ type AccountHandler struct {
 	// initialPasswordPath is the file written by EnsureInitialAdmin; it is deleted
 	// once the password has been changed (Q-3). Empty disables the cleanup.
 	initialPasswordPath string
-	failures            *auth.Window
+	reauth              *auth.Reauth
 	eventPublisher
 }
 
@@ -48,7 +48,7 @@ func NewAccountHandler(users *store.AdminUserStore, sessions *auth.Manager, init
 		users:               users,
 		sessions:            sessions,
 		initialPasswordPath: initialPasswordPath,
-		failures:            auth.NewWindow(passwordAttemptMax, passwordAttemptWindow, nil),
+		reauth:              auth.NewReauth(users, passwordAttemptMax, passwordAttemptWindow, nil),
 	}
 }
 
@@ -185,24 +185,24 @@ func (h *AccountHandler) verifyCurrent(c *app.RequestContext, currentPassword st
 		httpx.WriteError(c, 401, httpx.CodeSessionExpired, "Session expired or not signed in")
 		return p, nil, false
 	}
-	if blocked, retry := h.failures.Blocked(p.UserID); blocked {
-		auth.WriteRateLimited(c, retry)
-		return p, nil, false
-	}
-	user, ok, err := h.users.VerifyPassword(p.Username, currentPassword)
-	if err != nil {
+	user, res, retry, err := h.reauth.Check(p, currentPassword)
+	switch {
+	case err != nil:
 		slog.Error("verify current password failed", "err", err, "request_id", httpx.FromContext(c))
 		httpx.WriteError(c, 500, httpx.CodeInternalError, "Internal error")
-		return p, nil, false
-	}
-	if !ok || user.ID != p.UserID {
-		h.failures.Add(p.UserID)
+	case res == auth.ReauthBlocked:
+		auth.WriteRateLimited(c, retry)
+	case res != auth.ReauthOK:
 		httpx.WriteError(c, 401, httpx.CodeUnauthorized, "Current password is incorrect")
-		return p, nil, false
+	default:
+		return p, user, true
 	}
-	h.failures.Reset(p.UserID)
-	return p, user, true
+	return p, nil, false
 }
+
+// Reauth is the password check this handler uses; the proposal handler shares it so wrong
+// passwords on either endpoint count against one per-user limit.
+func (h *AccountHandler) Reauth() *auth.Reauth { return h.reauth }
 
 // reissue gives the current session a cookie carrying the new token_version. If that
 // is impossible the old cookie is dead anyway, so it is cleared.

@@ -508,7 +508,7 @@ func TestProposals_TokenCannotApprove403(t *testing.T) {
 
 func TestProposals_HighestNeedsReauth(t *testing.T) {
 	pe := newProposalEnv(t)
-	tok, _ := pe.agent(t, "agent", []string{auth.ScopeDangerous}, pe.alpha)
+	tok, _ := pe.agent(t, "agent", []string{auth.ScopeDangerous, auth.ScopeAppsRead}, pe.alpha)
 	id := pe.propose(t, tok, "app.delete", pe.alpha, map[string]any{})
 	if _, out := pe.call(t, "GET", "/admin/api/v1/proposals/"+id, tok, ""); out["class"] != "highest" {
 		t.Fatalf("class of app.delete = %v, want highest", out["class"])
@@ -608,7 +608,7 @@ func TestProposals_ScopeRevokedBeforeExecute403(t *testing.T) {
 
 func TestProposals_CreateValidationAndGrant(t *testing.T) {
 	pe := newProposalEnv(t)
-	tok, _ := pe.agent(t, "agent", []string{auth.ScopeDangerous}, pe.alpha)
+	tok, _ := pe.agent(t, "agent", []string{auth.ScopeDangerous, auth.ScopeAppsRead}, pe.alpha)
 	plain, _ := pe.agent(t, "plain", []string{auth.ScopeAppsRead, auth.ScopeDeploy}, pe.alpha)
 	post := func(bearer, body string) (int, map[string]any) {
 		return pe.call(t, "POST", "/admin/api/v1/proposals", bearer, body)

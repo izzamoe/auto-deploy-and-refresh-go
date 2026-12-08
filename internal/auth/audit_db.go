@@ -137,6 +137,10 @@ func writeRow(c *app.RequestContext, event, outcome, failureCode string, attrs [
 			}
 		}
 	}
+	if id, ok := params["proposalId"].(string); ok { // set by SetAuditParams for a proposal route
+		e.ProposalID = id
+		delete(params, "proposalId")
+	}
 	red := redactAttrs(attrs)
 	for i := 0; i+1 < len(red); i += 2 {
 		key, _ := red[i].(string)
@@ -146,11 +150,32 @@ func writeRow(c *app.RequestContext, event, outcome, failureCode string, attrs [
 			}
 			continue
 		}
+		if key == "proposalId" { // 003 F: every row of a proposal's life carries its id
+			if s, ok := red[i+1].(string); ok {
+				e.ProposalID = s
+			}
+			continue
+		}
 		params[key] = red[i+1]
 	}
 	e.ParamsJSON = paramsJSON(params)
 	if err := sink.Append(e); err != nil {
 		slog.Error("audit: write failed", "event", event, "request_id", e.RequestID, "err", err)
+	}
+}
+
+// AuditResult writes the request's RESULT row with an explicit outcome and failure code, for a
+// handler that knows its change failed after it began (a proposal's action that errored): the
+// row carries the action's event name, like the success row would.
+func AuditResult(c *app.RequestContext, event, outcome, failureCode string, attrs ...any) {
+	auditMu.RLock()
+	resolver := auditClientIP
+	auditMu.RUnlock()
+	base := []any{"event", event, "requestId", httpx.FromContext(c), "ip", resolver.FromContext(c), "outcome", outcome, "failureCode", failureCode}
+	slog.Info("audit", append(base, redactAttrs(attrs)...)...)
+	if currentSink() != nil {
+		writeRow(c, event, outcome, failureCode, attrs)
+		c.Set(ctxAuditWritten, true)
 	}
 }
 
@@ -224,7 +249,7 @@ func entryFor(c *app.RequestContext, event string) *store.AuditEntry {
 		e.AppID = c.Param("app_id")
 	}
 	var target []string
-	for _, p := range []string{"job_id", "action", "name"} {
+	for _, p := range []string{"job_id", "action", "name", "proposal_id"} {
 		if v := c.Param(p); v != "" {
 			target = append(target, p+"="+v)
 		}
@@ -340,6 +365,14 @@ func routeEvent(method, template string) string {
 		return "settings.telegram_changed"
 	case "POST /webhook":
 		return "deploy.webhook"
+	case "POST /proposals":
+		return "proposal.created"
+	case "POST /proposals/:proposal_id/approve":
+		return "proposal.approved"
+	case "POST /proposals/:proposal_id/reject":
+		return "proposal.rejected"
+	case "POST /proposals/:proposal_id/execute":
+		return "proposal.executed"
 	}
 	return "api.request"
 }

@@ -29,6 +29,24 @@ var (
 	ErrUnitRender = errors.New("the service unit cannot be generated")
 	// ErrServiceAction: systemctl refused or failed the requested action.
 	ErrServiceAction = errors.New("the service action failed")
+
+	// Proposals (003 F, contracts/proposals.md §6).
+
+	// ErrInsufficientScope: the caller lacks the scope the proposal needs (creating one, or
+	// executing it after the scope was taken away).
+	ErrInsufficientScope = errors.New("the credential does not have the scope this needs")
+	// ErrProposalNotOwner: the token is not the one that created the proposal.
+	ErrProposalNotOwner = errors.New("the proposal belongs to another token")
+	// ErrProposalNotApproved: execute of a proposal that is pending or rejected.
+	ErrProposalNotApproved = errors.New("the proposal is not approved")
+	// ErrProposalStale: the state the proposal was approved against has changed.
+	ErrProposalStale = errors.New("the state changed since the proposal was made")
+	// ErrProposalAlreadyExecuted: execute of a proposal that already ran (or failed).
+	ErrProposalAlreadyExecuted = errors.New("the proposal was already executed")
+	// ErrProposalExpired: the proposal's TTL passed.
+	ErrProposalExpired = errors.New("the proposal expired")
+	// ErrReauthRequired: approving a highest-class proposal needs the owner's password.
+	ErrReauthRequired = errors.New("the owner's password is required")
 )
 
 // FieldError is one invalid field of a request.
@@ -59,4 +77,43 @@ type Caller struct {
 	// BaseURL is the origin the caller reached the server on (scheme://host), used to build
 	// the webhook URL when the server has no configured public URL. Empty = relative paths.
 	BaseURL string
+	// TokenID and TokenName identify an API token (scoped or legacy_full); both are empty
+	// for a browser session. Scopes and AppIDs are the grant of a scoped token ("*" in
+	// AppIDs = every app) and are read only when Scoped.
+	TokenID, TokenName string
+	Scopes, AppIDs     []string
+}
+
+// Scope names the proposal rules need (the registry lives in internal/auth, which ops does
+// not import).
+const (
+	scopeDangerous    = "dangerous"
+	scopeSecretsWrite = "secrets:write"
+)
+
+// HasScope reports whether the caller holds scope s; a session or a legacy_full token holds
+// every scope (v1.18.0 behaviour).
+func (c Caller) HasScope(s string) bool {
+	if !c.Scoped {
+		return true
+	}
+	for _, v := range c.Scopes {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsApp reports whether the caller may act on app appID.
+func (c Caller) AllowsApp(appID string) bool {
+	if !c.Scoped {
+		return true
+	}
+	for _, v := range c.AppIDs {
+		if v == "*" || v == appID {
+			return true
+		}
+	}
+	return false
 }

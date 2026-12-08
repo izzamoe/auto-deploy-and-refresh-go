@@ -18,6 +18,7 @@ import (
 // Grant is the credential of the caller, as the adaptor read it from the authenticated
 // principal. A session or a legacy_full token is reported with every app ("*").
 type Grant struct {
+	TokenID     string // empty for a session
 	TokenName   string
 	TokenPrefix string
 	Kind        string // legacy_full | scoped

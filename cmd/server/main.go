@@ -323,13 +323,31 @@ func main() {
 	if exposed {
 		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)
 	}
+	var proposalsSvc *ops.Proposals // built below, once the handlers whose changes it runs exist
 	contextOps := ops.NewContext(appStore, q, appEnvStore, envFlags, appArgsStore, ops.ContextConfig{
 		Version: llmstxt.Version, ListenExposure: exposed, Releases: contextReleases(githubClient),
+		Proposals: func(g ops.Grant) []any { return pendingProposals(proposalsSvc, g) },
 	})
 	contextHandler := admin.NewContextHandler(contextOps) // 003 FR-038
 	contextHandler.SetTrustsProxy(clientIPs.TrustsRemote)
 	serviceUnitHandler := admin.NewServiceUnitAdminHandler(appStore, appEnvStore, appArgsStore)
 	systemLogsHandler := admin.NewSystemLogsHandler(serviceCfg.SelfServiceName)
+	proposalStore, err := store.NewProposalStore(db)
+	if err != nil {
+		slog.Error("proposal store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	proposalsSvc = ops.NewProposals(ops.ProposalsConfig{
+		Store: proposalStore,
+		Apps:  appStore,
+		Actions: admin.NewProposalActions(admin.ProposalActionDeps{
+			API: adminAPIHandler, Env: appEnvHandler, Unit: serviceUnitHandler,
+			GitHub: githubConfigHandler, Telegram: telegramHandler,
+		}),
+	})
+	proposalsHandler := admin.NewProposalsHandler(proposalsSvc, accountHandler.Reauth()) // 003 F: the password check of a highest approval shares the account limiter
+	proposalsHandler.StartSweeper(ctx, time.Minute)
 	serviceUnitHandler.SetSecretSource(secretSource)
 	systemLogsHandler.SetSecretSource(secretSource)
 	// Protocol-3 mutation events (specs/002 plan.md section 4): every handler publishes
@@ -342,6 +360,7 @@ func main() {
 	telegramHandler.SetEventPublisher(adminEventHub)
 	tokensHandler.SetEventPublisher(adminEventHub)
 	accountHandler.SetEventPublisher(adminEventHub)
+	proposalsHandler.SetEventPublisher(adminEventHub)
 	h := server.New(
 		server.WithHostPorts(serviceCfg.ListenAddr),
 		server.WithReadTimeout(45*time.Second),
@@ -382,6 +401,7 @@ func main() {
 		Audit:       admin.NewAuditHandler(auditStore),
 		Jobs:        jobsHandler,
 		Context:     contextHandler,
+		Proposals:   proposalsHandler,
 	})
 	go func() {
 		slog.Info("starting", "addr", serviceCfg.ListenAddr)
