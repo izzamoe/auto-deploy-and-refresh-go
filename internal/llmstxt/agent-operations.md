@@ -20,6 +20,10 @@ request says `Accept: text/markdown`.
 - Start with `autodeploy_get_context`: it says what this token may do, which apps it sees (with
   the installed tag and the last job) and which proposals wait for the owner. A tool outside the
   token's scopes is not listed at all.
+- To learn what the running build contains, read `GET /admin/api/v1/changelog` (scope `apps:read`,
+  also a session): the release notes embedded in the binary, newest version first, `limit` 1-100
+  (default 20) and `cursor` from `nextCursor`. The entry of the installed version has
+  `current: true`; an unreleased version has `date: null`. Each item is plain text.
 
 ## Tools
 
