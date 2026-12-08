@@ -63,9 +63,11 @@ type Coordinator struct {
 	releaseCache ReleaseCache
 	// publicURL is the origin the deploy notification links to ("" = the path alone; FR-058).
 	publicURL string
-	events    cancel.EventSink
-	wg        sync.WaitGroup
-	wake      chan struct{} // buffered(1): "look at the queue now" (FR-048)
+	// emit receives deploy.finished for the outgoing webhooks (FR-058).
+	emit   func(event string, data map[string]any)
+	events cancel.EventSink
+	wg     sync.WaitGroup
+	wake   chan struct{} // buffered(1): "look at the queue now" (FR-048)
 
 	mu         sync.Mutex
 	activeApps map[string]bool
@@ -424,6 +426,27 @@ func (c *Coordinator) notifyOutcome(app store.App, jobID, tag string, success bo
 	text := ops.DeployOutcomeMessage(base, ops.DeployNotice{AppName: app.Name, Tag: tag, JobID: jobID, Succeeded: success,
 		FailureCode: failureCode, RolledBack: rolledBack, Error: c.redact(app.ID, errMsg)})
 	c.notify(c.redact(app.ID, text))
+
+	c.mu.Lock()
+	emit := c.emit
+	c.mu.Unlock()
+	if emit != nil {
+		status := "succeeded"
+		if !success {
+			status = "failed"
+		}
+		emit("deploy.finished", map[string]any{"appId": app.ID, "app": app.Name, "tag": tag, "jobId": jobID, "status": status,
+			"failureCode": failureCode, "rolledBack": rolledBack, "error": c.redact(app.ID, errMsg)})
+	}
+}
+
+// SetEventEmitter hands the outcome of every deploy to the outgoing webhooks (FR-058) as the event
+// deploy.finished. The emitter must not block (the dispatcher delivers in the background). Safe to
+// call before Start; nil turns it off.
+func (c *Coordinator) SetEventEmitter(emit func(event string, data map[string]any)) {
+	c.mu.Lock()
+	c.emit = emit
+	c.mu.Unlock()
 }
 
 // errRunnerPanic is the (generic) error stored for a job whose runner panicked. The

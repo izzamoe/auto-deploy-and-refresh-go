@@ -4,6 +4,7 @@ DELETE /admin/api/apps/:id
 DELETE /admin/api/v1
 DELETE /admin/api/v1/*path
 DELETE /admin/api/v1/apps/:id
+DELETE /admin/api/v1/outgoing-webhooks/:webhookId
 DELETE /admin/api/v1/session
 DELETE /admin/api/v1/tokens/:id
 DELETE /mcp
@@ -45,6 +46,7 @@ GET /admin/api/v1/history
 GET /admin/api/v1/jobs/:job_id
 GET /admin/api/v1/jobs/:job_id/logs
 GET /admin/api/v1/jobs/:job_id/wait
+GET /admin/api/v1/outgoing-webhooks
 GET /admin/api/v1/proposals
 GET /admin/api/v1/proposals/:proposal_id
 GET /admin/api/v1/session
@@ -101,6 +103,7 @@ POST /admin/api/v1/history/:id/retry
 POST /admin/api/v1/jobs/:job_id/cancel
 POST /admin/api/v1/manifests/apply
 POST /admin/api/v1/manifests/plan
+POST /admin/api/v1/outgoing-webhooks
 POST /admin/api/v1/proposals
 POST /admin/api/v1/proposals/:proposal_id/approve
 POST /admin/api/v1/proposals/:proposal_id/execute

@@ -3,6 +3,7 @@ package coordinator
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/izzamoe/auto-deploy/internal/deploy"
@@ -48,6 +49,31 @@ func TestNotify_DeployMessageUsesThePublicURLWhenOneIsSet(t *testing.T) {
 	got := n.all()
 	if len(got) != 1 || !strings.Contains(got[0], "https://deploy.example.test/admin/history/?job="+jobID) {
 		t.Errorf("notifications = %q", got)
+	}
+}
+
+func TestNotify_DeployFinishedIsHandedToTheOutgoingWebhooksRedacted(t *testing.T) {
+	const secret = "synthetic-deploy-secret-0123456789"
+	var mu sync.Mutex
+	var gotEvent string
+	var gotData map[string]any
+	_, jobID, _ := runOneJobWith(t, func(app *store.App, jobID, tag string) (store.DownloadSummary, error) {
+		return store.DownloadSummary{}, deploy.WithFailureCode(deploy.FailInstallFailed, fmt.Errorf("the app printed %s", secret))
+	}, func(c *Coordinator) {
+		c.SetRedactor(func(string) *redact.Redactor { return redact.New(redact.Secret{Name: "TOKEN", Value: secret}) })
+		c.SetEventEmitter(func(event string, data map[string]any) {
+			mu.Lock()
+			gotEvent, gotData = event, data
+			mu.Unlock()
+		})
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if gotEvent != "deploy.finished" || gotData["jobId"] != jobID || gotData["status"] != "failed" || gotData["failureCode"] != "install_failed" || gotData["tag"] != "v1.2.3" {
+		t.Fatalf("event = %q %v", gotEvent, gotData)
+	}
+	if e, _ := gotData["error"].(string); strings.Contains(e, secret) || !strings.Contains(e, "[redacted:TOKEN]") {
+		t.Errorf("error = %q", e)
 	}
 }
 

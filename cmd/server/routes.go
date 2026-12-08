@@ -41,7 +41,9 @@ type Deps struct {
 	Context     *admin.ContextHandler   // 003 FR-038
 	Proposals   *admin.ProposalsHandler // 003 FR-030..FR-037
 	Manifests   *admin.ManifestsHandler // 003 FR-055
-	MCP         *mcp.Server             // 003 FR-037: POST /mcp
+	// Outgoing serves /outgoing-webhooks (003 FR-058).
+	Outgoing *admin.OutgoingWebhooksHandler
+	MCP      *mcp.Server // 003 FR-037: POST /mcp
 }
 
 // RegisterAll mounts every HTTP route of the server (NC-03). It is the single source
@@ -77,6 +79,7 @@ func RegisterAll(h *server.Hertz, d Deps) {
 	admin.RegisterContextRoutesHertz(h, d.Context, d.AuthMW)
 	admin.RegisterProposalRoutesHertz(h, d.Proposals, d.AuthMW)
 	admin.RegisterManifestRoutesHertz(h, d.Manifests, d.AuthMW)
+	admin.RegisterOutgoingWebhookRoutesHertz(h, d.Outgoing, d.AuthMW)
 	// /mcp has no AuthMW: the endpoint checks its own Bearer token (internal/mcp).
 	h.POST("/mcp", d.MCP.Handle)
 	h.GET("/mcp", d.MCP.NotAllowed)

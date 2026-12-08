@@ -698,6 +698,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/outgoing-webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** BARU 003 (P, FR-058). Daftar webhook keluar (hanya sesi atau legacy_full; token scoped = 403 forbidden). Kunci HMAC tidak pernah dikembalikan. */
+        get: operations["listOutgoingWebhooks"];
+        put?: never;
+        /** BARU 003 (P, FR-058). Buat webhook keluar: URL https (http hanya ke loopback di tes), tanpa user:password, tanpa fragment; events kosong = semua. Setiap pengiriman ditandatangani HMAC-SHA256 atas '<timestamp>.<body>' (X-AutoDeploy-Signature: sha256=<hex>, X-AutoDeploy-Timestamp), body ter-redaksi, redirect tidak diikuti, dicoba ulang 3 kali bila penerima mati. Kunci HMAC ditampilkan SEKALI. Token scoped -> 403 approval_required (aksi outgoing_webhook.config). Paling banyak 10 webhook. */
+        post: operations["createOutgoingWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/outgoing-webhooks/{webhookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** BARU 003 (P, FR-058). Hapus webhook keluar. Token scoped -> 403 approval_required (aksi outgoing_webhook.config). */
+        delete: operations["deleteOutgoingWebhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/jobs/{jobId}": {
         parameters: {
             query?: never;
@@ -1046,6 +1083,25 @@ export interface components {
                 path: string;
                 reason: string;
             }[];
+        };
+        /** @enum {string} */
+        OutgoingWebhookEvent: "deploy.finished" | "proposal.created" | "crashloop.detected";
+        OutgoingWebhookCreateRequest: {
+            /** @description https saja */
+            url: string;
+            events?: components["schemas"]["OutgoingWebhookEvent"][];
+            /** @default true */
+            enabled: boolean;
+        };
+        OutgoingWebhook: {
+            id: string;
+            url: string;
+            events: components["schemas"]["OutgoingWebhookEvent"][];
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            lastStatus?: number;
+            lastError?: string;
         };
         /** @enum {string} */
         Scope: "apps:read" | "logs:read" | "deploy" | "config:write" | "secrets:write" | "dangerous" | "audit:read";
@@ -3347,6 +3403,93 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             410: components["responses"]["Gone"];
+        };
+    };
+    listOutgoingWebhooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        webhooks: components["schemas"]["OutgoingWebhook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createOutgoingWebhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutgoingWebhookCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Dibuat */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        webhook: components["schemas"]["OutgoingWebhook"];
+                        /** @description Kunci HMAC, ditampilkan sekali */
+                        secret: string;
+                        secretShownOnce?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    deleteOutgoingWebhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dihapus */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutgoingWebhook"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getJob: {

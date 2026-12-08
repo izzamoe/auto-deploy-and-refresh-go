@@ -98,6 +98,13 @@ type CrashloopNotice struct {
 type CrashloopNotifier struct {
 	current func() Notifier
 	redact  func(appID, text string) string
+	emit    EventEmitter
+}
+
+// WithEvents also hands every notice to the outgoing webhooks as the event crashloop.detected.
+func (n *CrashloopNotifier) WithEvents(emit EventEmitter) *CrashloopNotifier {
+	n.emit = emit
+	return n
 }
 
 // NewCrashloopNotifier builds the notifier. current returns the notifier in use now; redact
@@ -108,7 +115,13 @@ func NewCrashloopNotifier(current func() Notifier, redact func(appID, text strin
 
 // Crashloop sends the notice. It never blocks the watcher and never fails.
 func (n *CrashloopNotifier) Crashloop(c CrashloopNotice) {
-	if n == nil || n.current == nil {
+	if n == nil {
+		return
+	}
+	if n.emit != nil { // the outgoing webhooks hear of it whether or not Telegram is set up
+		n.emit("crashloop.detected", CrashloopEventData(c))
+	}
+	if n.current == nil {
 		return
 	}
 	notifier := n.current()

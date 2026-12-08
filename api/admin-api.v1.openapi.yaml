@@ -1152,6 +1152,72 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "410": { $ref: "#/components/responses/Gone" }
+  /admin/api/v1/outgoing-webhooks:
+    get:
+      tags: [settings]
+      operationId: listOutgoingWebhooks
+      summary: "BARU 003 (P, FR-058). Daftar webhook keluar (hanya sesi atau legacy_full; token scoped = 403 forbidden). Kunci HMAC tidak pernah dikembalikan."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhooks]
+                properties:
+                  webhooks:
+                    type: array
+                    items: { $ref: "#/components/schemas/OutgoingWebhook" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [settings]
+      operationId: createOutgoingWebhook
+      summary: "BARU 003 (P, FR-058). Buat webhook keluar: URL https (http hanya ke loopback di tes), tanpa user:password, tanpa fragment; events kosong = semua. Setiap pengiriman ditandatangani HMAC-SHA256 atas '<timestamp>.<body>' (X-AutoDeploy-Signature: sha256=<hex>, X-AutoDeploy-Timestamp), body ter-redaksi, redirect tidak diikuti, dicoba ulang 3 kali bila penerima mati. Kunci HMAC ditampilkan SEKALI. Token scoped -> 403 approval_required (aksi outgoing_webhook.config). Paling banyak 10 webhook."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OutgoingWebhookCreateRequest" }
+      responses:
+        "201":
+          description: Dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhook, secret]
+                properties:
+                  webhook: { $ref: "#/components/schemas/OutgoingWebhook" }
+                  secret: { type: string, description: "Kunci HMAC, ditampilkan sekali" }
+                  secretShownOnce: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/api/v1/outgoing-webhooks/{webhookId}:
+    parameters:
+      - name: webhookId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [settings]
+      operationId: deleteOutgoingWebhook
+      summary: "BARU 003 (P, FR-058). Hapus webhook keluar. Token scoped -> 403 approval_required (aksi outgoing_webhook.config)."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+      responses:
+        "200":
+          description: Dihapus
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OutgoingWebhook" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /admin/api/v1/jobs/{jobId}:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -1793,6 +1859,34 @@ components:
             properties:
               path: { type: string }
               reason: { type: string }
+    OutgoingWebhookEvent:
+      type: string
+      enum: [deploy.finished, proposal.created, crashloop.detected]
+    OutgoingWebhookCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: { type: string, description: "https saja" }
+        events:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/OutgoingWebhookEvent" }
+        enabled: { type: boolean, default: true }
+    OutgoingWebhook:
+      type: object
+      required: [id, url, events, enabled, createdAt]
+      properties:
+        id: { type: string }
+        url: { type: string }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/OutgoingWebhookEvent" }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        lastStatus: { type: integer }
+        lastError: { type: string }
     Scope:
       type: string
       enum: ["apps:read", "logs:read", deploy, "config:write", "secrets:write", dangerous, "audit:read"]

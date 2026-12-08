@@ -413,23 +413,33 @@ func main() {
 		os.Exit(1)
 	}
 	manifestsSvc := ops.NewManifests(ops.ManifestsConfig{Apps: appStore, Env: configEnvOps, Args: appArgsStore, Plans: manifestPlanStore})
+	// 003 P (FR-058): the outgoing webhooks hear of deploys, proposals and crash loops.
+	outgoingStore, err := store.NewOutgoingWebhookStore(db)
+	if err != nil {
+		slog.Error("outgoing webhook store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	outgoingDispatcher := newOutgoingDispatcher(outgoingStore)
+	outgoingHandler := admin.NewOutgoingWebhooksHandler(outgoingStore)
+	coord.SetEventEmitter(outgoingDispatcher.Emit)
 	proposalsSvc = ops.NewProposals(ops.ProposalsConfig{
 		Store: proposalStore,
 		Apps:  appStore,
 		// FR-035: the owner hears of a proposal on Telegram (no approve button; the text is redacted per app).
-		Notifier: ops.NewProposalNotifier(func() ops.Notifier { return coord }, func(appID, text string) string {
+		Notifier: ops.MultiAnnouncer(ops.NewProposalNotifier(func() ops.Notifier { return coord }, func(appID, text string) string {
 			if appID == "" {
 				return redact.Text(text)
 			}
 			return secretSource.Redactor(appID).Redact(text)
-		}),
+		}), ops.NewProposalEventAnnouncer(outgoingDispatcher.Emit)),
 		Actions: append(admin.NewProposalActions(admin.ProposalActionDeps{
 			API: adminAPIHandler, Env: appEnvHandler, Unit: serviceUnitHandler,
 			GitHub: githubConfigHandler, Telegram: telegramHandler,
 			// 003 M: the server has no configured public URL, so the webhook URL of a registered
 			// app is relative ("/webhook"); the agent knows the origin it reached the server on.
 			Register: ops.NewRegister(ops.RegisterConfig{Apps: appStore, Service: mcpServiceOps}),
-		}), admin.NewManifestSensitiveAction(adminAPIHandler, manifestsSvc)),
+		}), admin.NewManifestSensitiveAction(adminAPIHandler, manifestsSvc), admin.NewOutgoingWebhookAction(outgoingHandler)),
 	})
 	manifestsSvc.SetProposals(proposalsSvc)
 	manifestsHandler := admin.NewManifestsHandler(manifestsSvc, adminAPIHandler)
@@ -438,7 +448,7 @@ func main() {
 	proposalsHandler.StartSweeper(ctx, time.Minute)
 	startCrashloopWatch(ctx, appStore, q, ops.NewCrashloopNotifier(func() ops.Notifier { return coord }, func(appID, text string) string {
 		return secretSource.Redactor(appID).Redact(text) // the notice names the app and unit only; the redactor is the same backstop
-	}))
+	}).WithEvents(outgoingDispatcher.Emit))
 	serviceUnitHandler.SetSecretSource(secretSource)
 	systemLogsHandler.SetSecretSource(secretSource)
 	// Protocol-3 mutation events (specs/002 plan.md section 4): every handler publishes
@@ -496,6 +506,7 @@ func main() {
 		Context:     contextHandler,
 		Proposals:   proposalsHandler,
 		Manifests:   manifestsHandler,
+		Outgoing:    outgoingHandler,
 		MCP: mcp.NewServer(mcp.Config{
 			Auth:           auth.NewTokenAuthenticator(apiTokens, adminUsers, nil),
 			ClientIPs:      clientIPs,
