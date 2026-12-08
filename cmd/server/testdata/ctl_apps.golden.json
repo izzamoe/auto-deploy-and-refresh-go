@@ -1,0 +1,14 @@
+{
+  "apps": [
+    {
+      "enabled": true,
+      "id": "app1",
+      "name": "alpha"
+    },
+    {
+      "enabled": true,
+      "id": "app2",
+      "name": "beta"
+    }
+  ]
+}

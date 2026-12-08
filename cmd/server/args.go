@@ -18,6 +18,7 @@ const usageText = `Usage:
   auto-deploy                  start the server (configured through environment variables)
   auto-deploy version          print the version and exit
   auto-deploy upgrade [vX.Y.Z] replace this binary with a release (alias: update)
+  auto-deploy ctl <command>    drive a running server from a script or an agent (auto-deploy ctl help)
 `
 
 // dispatchArgs handles the command line before the server boots (NC-36, FR-052).
@@ -34,6 +35,8 @@ func dispatchArgs(args []string, out io.Writer) (handled bool, code int) {
 		return true, 0
 	case "upgrade", "update":
 		return true, runUpgradeFn(args[1:])
+	case "ctl":
+		return true, runCtlFn(args[1:]) // 003 N (FR-051)
 	default:
 		fmt.Fprintf(stderr, "auto-deploy: unknown argument %q\n\n%s", args[0], usageText)
 		return true, 2
