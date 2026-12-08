@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -242,10 +243,19 @@ func (s *Services) getLogs(_ context.Context, p auth.Principal, args json.RawMes
 		Lines  int    `json:"lines"`
 		Since  string `json:"since"`
 		Grep   string `json:"grep"`
+		Cursor string `json:"cursor"`
 	}
 	decodeArgs(args, &in)
 	if !p.HasScope(auth.ScopeLogsRead) {
 		return errNeedScope(auth.ScopeLogsRead), nil
+	}
+	cursor := math.MaxInt
+	if in.Cursor != "" {
+		n, err := strconv.Atoi(in.Cursor)
+		if err != nil || n < 0 {
+			return toolError("validation_failed", "cursor must be the nextCursor of a previous get_logs page", "", false), nil
+		}
+		cursor = n
 	}
 	a, bad := s.app(p, in.App)
 	if bad != nil {
@@ -317,13 +327,37 @@ func (s *Services) getLogs(_ context.Context, p auth.Principal, args json.RawMes
 		}
 		kept = append(kept, ops.CleanUntrusted(clean, logLineRunes))
 	}
-	if len(kept) > lines {
-		kept, truncated = kept[len(kept)-lines:], true
+	// A page is the newest `lines` lines before the cursor (the index of the oldest line of the
+	// previous page), cut from its old end until it fits the answer budget.
+	end := min(len(kept), cursor)
+	start := max(0, end-lines)
+	for size := pageBytes(kept[start:end]); size > logPageBudget && start < end-1; size = pageBytes(kept[start:end]) {
+		start = min(end-1, start+max(1, (size-logPageBudget)/(logLineRunes+8)))
 	}
-	if kept == nil {
-		kept = []string{}
+	page := kept[start:end]
+	out := map[string]any{"untrustedLog": page, "redactions": redactions}
+	if start > 0 {
+		truncated = true
+		out["nextCursor"] = strconv.Itoa(start)
+		out["hint"] = "Older lines remain: pass nextCursor as cursor to read them, or narrow with since, grep or a smaller lines."
+	} else if truncated {
+		out["hint"] = "The log starts earlier than what is kept; narrow with since or grep to find the part you need."
 	}
-	return ok(map[string]any{"untrustedLog": kept, "truncated": truncated, "redactions": redactions}), nil
+	out["truncated"] = truncated
+	return ok(out), nil
+}
+
+// logPageBudget is what the lines of one get_logs page may cost, leaving room in the 80 KiB answer
+// for the other fields.
+const logPageBudget = MaxResponseBytes - 4096
+
+// pageBytes is what the lines cost once encoded in an answer.
+func pageBytes(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		n += len(l) + 3
+	}
+	return n
 }
 
 // ---- get_proposal ---------------------------------------------------------------------------
@@ -433,7 +467,23 @@ func (s *Services) listAudit(_ context.Context, p auth.Principal, args json.RawM
 		}
 		entries = append(entries, e)
 	}
-	out := map[string]any{"entries": entries}
+	// A page that would not fit the 80 KiB answer is shortened here, not by ok(), so the cursor
+	// continues right after the last row kept and no row is lost between pages.
+	size, keep := 0, 0
+	for i, e := range entries {
+		b, _ := json.Marshal(e)
+		if size += len(b) + 1; size > logPageBudget && i > 0 {
+			break
+		}
+		keep = i + 1
+	}
+	out := map[string]any{}
+	if keep < len(entries) {
+		entries, next = entries[:keep], rows[keep-1].ID
+		out["truncated"] = true
+		out["hint"] = "The page was shortened to fit 80 KiB: pass nextCursor as cursor for the rest, or ask for a smaller limit."
+	}
+	out["entries"] = entries
 	if next > 0 {
 		out["nextCursor"] = strconv.FormatInt(next, 10)
 	}
