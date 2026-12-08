@@ -1858,6 +1858,10 @@ components:
         hardening: { type: boolean, description: "BARU (FR-047)" }
         healthUrl: { type: string, description: "BARU (FR-042)" }
         requireDigest: { type: boolean, description: "BARU (FR-045)" }
+        startupTimeoutSec: { type: integer, minimum: 5, maximum: 300, default: 30, description: "BARU (FR-053). Batas tunggu health gate setelah restart." }
+        soakSec: { type: integer, minimum: 0, maximum: 600, default: 0, description: "BARU (FR-053). Jendela pantau crash-loop setelah sehat; 0 = tanpa soak." }
+        stagingAppId: { type: string, description: "BARU (FR-057). Id app staging; kosong = tidak ada." }
+        requireStagingPass: { type: boolean, description: "BARU (FR-057). Deploy hanya (tag, sha256) yang sudah sukses di staging." }
         isSelf: { type: boolean, description: "BARU (FR-144)" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -1885,6 +1889,8 @@ components:
         hardening: { type: boolean }
         healthUrl: { type: string }
         requireDigest: { type: boolean }
+        startupTimeoutSec: { type: integer, minimum: 5, maximum: 300, description: "Kosong pada update = tetap; pada create default 30" }
+        soakSec: { type: integer, minimum: 0, maximum: 600, description: "Kosong pada update = tetap; pada create default 0" }
         isSelf: { type: boolean }
     AppCreateRequest:
       allOf:

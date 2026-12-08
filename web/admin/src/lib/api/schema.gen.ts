@@ -1084,6 +1084,20 @@ export interface components {
             healthUrl?: string;
             /** @description BARU (FR-045) */
             requireDigest?: boolean;
+            /**
+             * @description BARU (FR-053). Batas tunggu health gate setelah restart.
+             * @default 30
+             */
+            startupTimeoutSec: number;
+            /**
+             * @description BARU (FR-053). Jendela pantau crash-loop setelah sehat; 0 = tanpa soak.
+             * @default 0
+             */
+            soakSec: number;
+            /** @description BARU (FR-057). Id app staging; kosong = tidak ada. */
+            stagingAppId?: string;
+            /** @description BARU (FR-057). Deploy hanya (tag, sha256) yang sudah sukses di staging. */
+            requireStagingPass?: boolean;
             /** @description BARU (FR-144) */
             isSelf?: boolean;
             /** Format: date-time */
@@ -1116,6 +1130,10 @@ export interface components {
             hardening?: boolean;
             healthUrl?: string;
             requireDigest?: boolean;
+            /** @description Kosong pada update = tetap; pada create default 30 */
+            startupTimeoutSec?: number;
+            /** @description Kosong pada update = tetap; pada create default 0 */
+            soakSec?: number;
             isSelf?: boolean;
         };
         AppCreateRequest: components["schemas"]["AppFields"] & {

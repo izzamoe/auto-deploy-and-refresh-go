@@ -64,6 +64,13 @@ type App struct {
 	Hardening     bool
 	HealthURL     string
 	RequireDigest bool
+	// Phase-3 deploy policy (FR-053, FR-057): the health gate's startup timeout and
+	// soak window, and the staging app a deploy must have passed first. Defaults are
+	// the v1.18.0 behavior (30 s gate, no soak, no staging requirement).
+	StartupTimeoutSec  int
+	SoakSec            int
+	StagingAppID       string
+	RequireStagingPass bool
 	// EnvVars holds environment variables injected into the generated systemd
 	// unit for this app. It is NOT persisted by AppStore — it is stored
 	// separately (AppEnvStore) and populated on demand by callers that render
@@ -147,7 +154,8 @@ func (s *AppStore) loadSecretHashCache() (map[string]App, error) {
 		return *m, nil
 	}
 	rows, err := s.db.Query(
-		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest,
+		        startup_timeout_sec, soak_sec, staging_app_id, require_staging_pass
 		 FROM apps WHERE enabled = 1`,
 	)
 	if err != nil {
@@ -222,6 +230,12 @@ func ensureAppSettingsColumns(db *sql.DB) error {
 			return err
 		}
 	}
+	// The phase-3 policy columns (migration v4, same definitions).
+	for _, col := range v4Columns {
+		if err := addColumnIfMissing(tx, col.table, col.column, col.definition); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -284,6 +298,71 @@ type CreateAppInput struct {
 	Args                                              []string
 	// Settings is written with the row; nil keeps the column defaults.
 	Settings *AppSettings
+	// Policy is the phase-3 deploy policy written with the row; nil keeps the defaults.
+	Policy *AppPolicy
+}
+
+// AppPolicy is the phase-3 deploy policy stored beside the app settings (data-model
+// §1.10). It is a separate unit from AppSettings so that code that only knows the
+// older settings can never reset it by writing a zero value.
+type AppPolicy struct {
+	StartupTimeoutSec  int
+	SoakSec            int
+	StagingAppID       string
+	RequireStagingPass bool
+}
+
+// Bounds of AppPolicy (data-model §1.10).
+const (
+	MinStartupTimeoutSec = 5
+	MaxStartupTimeoutSec = 300
+	MaxSoakSec           = 600
+)
+
+// ErrInvalidAppPolicy is wrapped by every ValidatePolicy failure.
+var ErrInvalidAppPolicy = errors.New("app policy invalid")
+
+// ValidatePolicy checks the ranges and the pairing that need no other app: startup
+// timeout 5..300, soak 0..600, requireStagingPass needs a staging app id. Whether the
+// staging app exists and is not chained is checked where the apps are known.
+func (p AppPolicy) ValidatePolicy() error {
+	if p.StartupTimeoutSec < MinStartupTimeoutSec || p.StartupTimeoutSec > MaxStartupTimeoutSec {
+		return fmt.Errorf("%w: startupTimeoutSec must be %d..%d", ErrInvalidAppPolicy, MinStartupTimeoutSec, MaxStartupTimeoutSec)
+	}
+	if p.SoakSec < 0 || p.SoakSec > MaxSoakSec {
+		return fmt.Errorf("%w: soakSec must be 0..%d", ErrInvalidAppPolicy, MaxSoakSec)
+	}
+	if p.RequireStagingPass && p.StagingAppID == "" {
+		return fmt.Errorf("%w: requireStagingPass needs stagingAppId", ErrInvalidAppPolicy)
+	}
+	return nil
+}
+
+// UpdatePolicy replaces the phase-3 deploy policy of one app. An app cannot be its
+// own staging app.
+func (s *AppStore) UpdatePolicy(id string, p AppPolicy) error {
+	if err := p.ValidatePolicy(); err != nil {
+		return err
+	}
+	if p.StagingAppID == id {
+		return fmt.Errorf("%w: stagingAppId cannot be the app itself", ErrInvalidAppPolicy)
+	}
+	result, err := s.db.Exec(
+		`UPDATE apps SET startup_timeout_sec = ?, soak_sec = ?, staging_app_id = ?, require_staging_pass = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		p.StartupTimeoutSec, p.SoakSec, p.StagingAppID, boolToInt(p.RequireStagingPass), id,
+	)
+	if err != nil {
+		return fmt.Errorf("app_store: update policy: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("app_store: update policy rows affected: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("app_store: app %q not found", id)
+	}
+	s.invalidateSecretHashCache()
+	return nil
 }
 
 // AppSettings are the per-app deploy settings stored beside the core app fields.
@@ -356,6 +435,11 @@ func (s *AppStore) CreateWithConfig(in CreateAppInput) (*App, error) {
 		return nil, err
 	}
 
+	if in.Policy != nil {
+		if err := in.Policy.ValidatePolicy(); err != nil {
+			return nil, err
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("app_store: begin create: %w", err)
@@ -378,6 +462,17 @@ func (s *AppStore) CreateWithConfig(in CreateAppInput) (*App, error) {
 			in.Settings.RunAsUser, boolToInt(in.Settings.Hardening), in.Settings.HealthURL, boolToInt(in.Settings.RequireDigest), id,
 		); err != nil {
 			return nil, fmt.Errorf("app_store: insert settings: %w", err)
+		}
+	}
+	if in.Policy != nil {
+		if in.Policy.StagingAppID == id {
+			return nil, fmt.Errorf("%w: stagingAppId cannot be the app itself", ErrInvalidAppPolicy)
+		}
+		if _, err := tx.Exec(
+			`UPDATE apps SET startup_timeout_sec = ?, soak_sec = ?, staging_app_id = ?, require_staging_pass = ? WHERE id = ?`,
+			in.Policy.StartupTimeoutSec, in.Policy.SoakSec, in.Policy.StagingAppID, boolToInt(in.Policy.RequireStagingPass), id,
+		); err != nil {
+			return nil, fmt.Errorf("app_store: insert policy: %w", err)
 		}
 	}
 	if len(in.EnvVars) > 0 {
@@ -405,7 +500,8 @@ func (s *AppStore) CreateWithConfig(in CreateAppInput) (*App, error) {
 
 func (s *AppStore) List() ([]App, error) {
 	rows, err := s.db.Query(
-		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest,
+		        startup_timeout_sec, soak_sec, staging_app_id, require_staging_pass
 		 FROM apps ORDER BY created_at ASC`,
 	)
 	if err != nil {
@@ -426,7 +522,8 @@ func (s *AppStore) List() ([]App, error) {
 
 func (s *AppStore) Get(id string) (*App, error) {
 	row := s.db.QueryRow(
-		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+		`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest,
+		        startup_timeout_sec, soak_sec, staging_app_id, require_staging_pass
 		 FROM apps WHERE id = ?`,
 		id,
 	)
@@ -561,7 +658,8 @@ func (s *AppStore) BootstrapIfEmpty(legacy *config.LegacyBootstrapConfig) (*App,
 	}
 	if count > 0 {
 		row := s.db.QueryRow(
-			`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest
+			`SELECT id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name, enabled, created_at, updated_at, run_as_user, hardening, health_url, require_digest,
+		        startup_timeout_sec, soak_sec, staging_app_id, require_staging_pass
 			 FROM apps ORDER BY created_at ASC LIMIT 1`,
 		)
 		app, err := scanAppRow(row)
@@ -635,6 +733,7 @@ func (s *AppStore) ListWithLastDeploy() ([]AppWithLastDeploy, error) {
 		SELECT a.id, a.name, a.webhook_secret_hash, a.binary_path, a.service_name,
 		       a.github_repo, a.artifact_name, a.enabled, a.created_at, a.updated_at,
 		       a.run_as_user, a.hardening, a.health_url, a.require_digest,
+		       a.startup_timeout_sec, a.soak_sec, a.staging_app_id, a.require_staging_pass,
 		       j.id, j.tag, j.status, j.download_bytes, j.download_speed_bps, j.created_at
 		FROM apps a
 		LEFT JOIN (
@@ -652,7 +751,7 @@ func (s *AppStore) ListWithLastDeploy() ([]AppWithLastDeploy, error) {
 	var apps []AppWithLastDeploy
 	for rows.Next() {
 		var a AppWithLastDeploy
-		var enabled, hardening, requireDigest int
+		var enabled, hardening, requireDigest, requireStagingPass int
 		var jobID, tag, status sql.NullString
 		var downloadBytes sql.NullInt64
 		var downloadSpeed sql.NullFloat64
@@ -662,6 +761,7 @@ func (s *AppStore) ListWithLastDeploy() ([]AppWithLastDeploy, error) {
 			&a.ServiceName, &a.GithubRepo, &a.ArtifactName,
 			&enabled, &a.CreatedAt, &a.UpdatedAt,
 			&a.RunAsUser, &hardening, &a.HealthURL, &requireDigest,
+			&a.StartupTimeoutSec, &a.SoakSec, &a.StagingAppID, &requireStagingPass,
 			&jobID, &tag, &status, &downloadBytes, &downloadSpeed, &deployedAt,
 		); err != nil {
 			return nil, fmt.Errorf("app_store: scan with last deploy: %w", err)
@@ -669,6 +769,7 @@ func (s *AppStore) ListWithLastDeploy() ([]AppWithLastDeploy, error) {
 		a.Enabled = enabled == 1
 		a.Hardening = hardening == 1
 		a.RequireDigest = requireDigest == 1
+		a.RequireStagingPass = requireStagingPass == 1
 		if jobID.Valid {
 			a.LastJobID = jobID.String
 		}
@@ -701,34 +802,38 @@ func isUniqueViolation(err error) bool {
 
 func scanApp(rows *sql.Rows) (App, error) {
 	var app App
-	var enabled, hardening, requireDigest int
+	var enabled, hardening, requireDigest, requireStagingPass int
 	if err := rows.Scan(
 		&app.ID, &app.Name, &app.WebhookSecretHash, &app.BinaryPath,
 		&app.ServiceName, &app.GithubRepo, &app.ArtifactName,
 		&enabled, &app.CreatedAt, &app.UpdatedAt,
 		&app.RunAsUser, &hardening, &app.HealthURL, &requireDigest,
+		&app.StartupTimeoutSec, &app.SoakSec, &app.StagingAppID, &requireStagingPass,
 	); err != nil {
 		return App{}, fmt.Errorf("app_store: scan: %w", err)
 	}
 	app.Enabled = enabled == 1
 	app.Hardening = hardening == 1
 	app.RequireDigest = requireDigest == 1
+	app.RequireStagingPass = requireStagingPass == 1
 	return app, nil
 }
 
 func scanAppRow(row *sql.Row) (App, error) {
 	var app App
-	var enabled, hardening, requireDigest int
+	var enabled, hardening, requireDigest, requireStagingPass int
 	if err := row.Scan(
 		&app.ID, &app.Name, &app.WebhookSecretHash, &app.BinaryPath,
 		&app.ServiceName, &app.GithubRepo, &app.ArtifactName,
 		&enabled, &app.CreatedAt, &app.UpdatedAt,
 		&app.RunAsUser, &hardening, &app.HealthURL, &requireDigest,
+		&app.StartupTimeoutSec, &app.SoakSec, &app.StagingAppID, &requireStagingPass,
 	); err != nil {
 		return App{}, err
 	}
 	app.Enabled = enabled == 1
 	app.Hardening = hardening == 1
 	app.RequireDigest = requireDigest == 1
+	app.RequireStagingPass = requireStagingPass == 1
 	return app, nil
 }

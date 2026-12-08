@@ -23,6 +23,7 @@ var migrations = []migration{
 	{version: 1, name: "additive hardening schema: sessions, api tokens, app/job columns", up: migrateV1Additive},
 	{version: 2, name: "agent-native phase 1: scoped tokens, env flags, audit log, idempotency, job failure codes", up: migrateV2AgentNative},
 	{version: 3, name: "agent-native phase 2: proposals, config versions, release cache, agent feedback", up: migrateV3AgentNative},
+	{version: 4, name: "agent-native phase 3: startup/soak/staging policy, manifest plans, outgoing webhooks", up: migrateV4AgentNative},
 }
 
 // v2Columns are the 003 phase-1 columns (data-model §1.1, §1.5). Same rule as v1:
@@ -121,6 +122,61 @@ const (
 		UNIQUE (token_id, request_id)
 	)`
 )
+
+// v4Columns are the 003 phase-3 per-app policy columns (data-model §1.10). Every one
+// is NOT NULL with a DEFAULT, so v1.18.0 keeps inserting app rows unchanged.
+var v4Columns = []columnAdd{
+	{"apps", "startup_timeout_sec", "startup_timeout_sec INTEGER NOT NULL DEFAULT 30"},
+	{"apps", "soak_sec", "soak_sec INTEGER NOT NULL DEFAULT 0"},
+	{"apps", "staging_app_id", "staging_app_id TEXT NOT NULL DEFAULT ''"},
+	{"apps", "require_staging_pass", "require_staging_pass INTEGER NOT NULL DEFAULT 0"},
+}
+
+// v4Statements are the 003 phase-3 tables (data-model §1.11, §1.12), all new.
+var v4Statements = []string{
+	manifestPlansDDL,
+	outgoingWebhooksDDL,
+}
+
+const (
+	manifestPlansDDL = `CREATE TABLE IF NOT EXISTS manifest_plans (
+		id                TEXT PRIMARY KEY,
+		app_id            TEXT NOT NULL DEFAULT '',
+		manifest_yaml     TEXT NOT NULL,
+		changes_json      TEXT NOT NULL,
+		state_fingerprint TEXT NOT NULL,
+		created_by_token  TEXT NOT NULL DEFAULT '',
+		created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		expires_at        DATETIME NOT NULL,
+		applied_at        DATETIME
+	)`
+	outgoingWebhooksDDL = `CREATE TABLE IF NOT EXISTS outgoing_webhooks (
+		id          TEXT PRIMARY KEY,
+		url         TEXT NOT NULL,
+		secret      TEXT NOT NULL,
+		events      TEXT NOT NULL DEFAULT '["deploy.finished","proposal.created","crashloop.detected"]',
+		enabled     INTEGER NOT NULL DEFAULT 1,
+		created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		last_status INTEGER NOT NULL DEFAULT 0,
+		last_error  TEXT NOT NULL DEFAULT ''
+	)`
+)
+
+// migrateV4AgentNative adds the per-app policy columns and the phase-3 tables.
+// Expand-only, like every step (data-model §0).
+func migrateV4AgentNative(tx *sql.Tx) error {
+	for _, c := range v4Columns {
+		if err := addColumnIfMissing(tx, c.table, c.column, c.definition); err != nil {
+			return err
+		}
+	}
+	for _, stmt := range v4Statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("%w (statement: %.60s)", err, stmt)
+		}
+	}
+	return nil
+}
 
 // migrateV3AgentNative creates the phase-2 tables.
 func migrateV3AgentNative(tx *sql.Tx) error {

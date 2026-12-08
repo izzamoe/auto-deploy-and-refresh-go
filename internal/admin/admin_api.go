@@ -112,6 +112,10 @@ type adminAPIAppRequest struct {
 	Hardening     *bool   `json:"hardening"`
 	HealthURL     *string `json:"healthUrl"`
 	RequireDigest *bool   `json:"requireDigest"`
+	// Phase-3 health policy (FR-053): absent keeps the stored value (update) or takes
+	// the default (create: 30 s startup, no soak).
+	StartupTimeoutSec *int `json:"startupTimeoutSec"`
+	SoakSec           *int `json:"soakSec"`
 	// EnvVars and Args are accepted by create only (FR-028): the app, its env and its
 	// args are written in one transaction. update ignores them (own endpoints).
 	EnvVars []adminAPIEnvVarRequest `json:"envVars"`
@@ -150,6 +154,10 @@ type adminAPIAppResponse struct {
 	Hardening            bool                      `json:"hardening"`
 	HealthURL            string                    `json:"healthUrl"`
 	RequireDigest        bool                      `json:"requireDigest"`
+	StartupTimeoutSec    int                       `json:"startupTimeoutSec"`
+	SoakSec              int                       `json:"soakSec"`
+	StagingAppID         string                    `json:"stagingAppId"`
+	RequireStagingPass   bool                      `json:"requireStagingPass"`
 	CreatedAt            time.Time                 `json:"createdAt"`
 	UpdatedAt            time.Time                 `json:"updatedAt"`
 	LastDeployTag        string                    `json:"lastDeployTag,omitempty"`
@@ -325,8 +333,34 @@ func validateAdminAPIAppSettings(body adminAPIAppRequest) []httpx.FieldError {
 			errs = append(errs, httpx.FieldError{Field: "healthUrl", Message: "Health URL " + err.Error()})
 		}
 	}
+	if body.StartupTimeoutSec != nil {
+		if v := *body.StartupTimeoutSec; v < store.MinStartupTimeoutSec || v > store.MaxStartupTimeoutSec {
+			errs = append(errs, httpx.FieldError{Field: "startupTimeoutSec", Code: httpx.CodeValidationFailed,
+				Message: "Startup timeout must be " + strconv.Itoa(store.MinStartupTimeoutSec) + ".." + strconv.Itoa(store.MaxStartupTimeoutSec) + " seconds"})
+		}
+	}
+	if body.SoakSec != nil {
+		if v := *body.SoakSec; v < 0 || v > store.MaxSoakSec {
+			errs = append(errs, httpx.FieldError{Field: "soakSec", Code: httpx.CodeValidationFailed,
+				Message: "Soak must be 0.." + strconv.Itoa(store.MaxSoakSec) + " seconds"})
+		}
+	}
 	return errs
 }
+
+// policyFrom merges the request over base (update) or the defaults (create).
+func policyFrom(body adminAPIAppRequest, base store.AppPolicy) store.AppPolicy {
+	if body.StartupTimeoutSec != nil {
+		base.StartupTimeoutSec = *body.StartupTimeoutSec
+	}
+	if body.SoakSec != nil {
+		base.SoakSec = *body.SoakSec
+	}
+	return base
+}
+
+// defaultPolicy is the policy of a new app: the v1.18.0 behavior (30 s gate, no soak).
+var defaultPolicy = store.AppPolicy{StartupTimeoutSec: 30}
 
 // settingsFrom merges the request over base (update) or the defaults (create).
 func settingsFrom(body adminAPIAppRequest, base store.AppSettings) store.AppSettings {
@@ -420,19 +454,23 @@ func appWithLastDeployResponse(app store.AppWithLastDeploy) adminAPIAppResponse 
 
 func appResponse(app store.App) adminAPIAppResponse {
 	return adminAPIAppResponse{
-		ID:            app.ID,
-		Name:          app.Name,
-		BinaryPath:    app.BinaryPath,
-		ServiceName:   app.ServiceName,
-		GithubRepo:    app.GithubRepo,
-		ArtifactName:  app.ArtifactName,
-		Enabled:       app.Enabled,
-		RunAsUser:     app.RunAsUser,
-		Hardening:     app.Hardening,
-		HealthURL:     app.HealthURL,
-		RequireDigest: app.RequireDigest,
-		CreatedAt:     app.CreatedAt,
-		UpdatedAt:     app.UpdatedAt,
+		ID:                 app.ID,
+		Name:               app.Name,
+		BinaryPath:         app.BinaryPath,
+		ServiceName:        app.ServiceName,
+		GithubRepo:         app.GithubRepo,
+		ArtifactName:       app.ArtifactName,
+		Enabled:            app.Enabled,
+		RunAsUser:          app.RunAsUser,
+		Hardening:          app.Hardening,
+		HealthURL:          app.HealthURL,
+		RequireDigest:      app.RequireDigest,
+		StartupTimeoutSec:  app.StartupTimeoutSec,
+		SoakSec:            app.SoakSec,
+		StagingAppID:       app.StagingAppID,
+		RequireStagingPass: app.RequireStagingPass,
+		CreatedAt:          app.CreatedAt,
+		UpdatedAt:          app.UpdatedAt,
 	}
 }
 
@@ -574,6 +612,7 @@ func (h *AdminAPIHandler) CreateAppHertz(ctx context.Context, c *app.RequestCont
 		BinaryPath: body.BinaryPath, ServiceName: body.ServiceName, GithubRepo: body.GithubRepo, ArtifactName: body.ArtifactName,
 		EnvVars: envVars, Args: body.Args,
 		Settings: createSettings(body),
+		Policy:   createPolicy(body),
 	})
 	if err != nil {
 		switch {
@@ -593,6 +632,12 @@ func (h *AdminAPIHandler) CreateAppHertz(ctx context.Context, c *app.RequestCont
 	auth.AuditRequest(c, auth.EventAppCreated, "", "appId", app.ID, "name", app.Name, "serviceName", app.ServiceName)
 	h.publishAppUpserted(c, *app, events.StatsChanged(events.ReasonApp))
 	c.JSON(consts.StatusCreated, map[string]any{"status": "created", "app": appResponse(*app), "webhookSecret": secret})
+}
+
+// createPolicy is the deploy policy of a new app: the request over the defaults.
+func createPolicy(body adminAPIAppRequest) *store.AppPolicy {
+	p := policyFrom(body, defaultPolicy)
+	return &p
 }
 
 // createSettings are the settings of a new app: the request over the defaults.
@@ -686,6 +731,14 @@ func (h *AdminAPIHandler) UpdateAppHertz(ctx context.Context, c *app.RequestCont
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Internal error updating app")
 		return
 	}
+	if body.StartupTimeoutSec != nil || body.SoakSec != nil {
+		currentPolicy := store.AppPolicy{StartupTimeoutSec: app.StartupTimeoutSec, SoakSec: app.SoakSec, StagingAppID: app.StagingAppID, RequireStagingPass: app.RequireStagingPass}
+		if err := h.store.UpdatePolicy(id, policyFrom(body, currentPolicy)); err != nil {
+			logHandlerError(c, "update app policy failed", err)
+			writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Internal error updating app")
+			return
+		}
+	}
 
 	updated, err := h.store.Get(id)
 	if err != nil {
@@ -717,6 +770,10 @@ func changedAppFields(before, after *store.App) string {
 	add("hardening", before.Hardening != after.Hardening)
 	add("healthUrl", before.HealthURL != after.HealthURL)
 	add("requireDigest", before.RequireDigest != after.RequireDigest)
+	add("startupTimeoutSec", before.StartupTimeoutSec != after.StartupTimeoutSec)
+	add("soakSec", before.SoakSec != after.SoakSec)
+	add("stagingAppId", before.StagingAppID != after.StagingAppID)
+	add("requireStagingPass", before.RequireStagingPass != after.RequireStagingPass)
 	return strings.Join(out, ",")
 }
 
