@@ -1,0 +1,68 @@
+{
+  "new": true,
+  "changes": [
+    {
+      "path": "app.args",
+      "from": null,
+      "to": [
+        "--queue=default"
+      ],
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.artifactName",
+      "from": null,
+      "to": "queue-worker-linux",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.binaryPath",
+      "from": null,
+      "to": "/opt/queue-worker/queue-worker",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.env.LOG_LEVEL",
+      "from": null,
+      "to": "info",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.githubRepo",
+      "from": null,
+      "to": "acme/queue-worker",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.hardening",
+      "from": null,
+      "to": true,
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.healthUrl",
+      "from": null,
+      "to": "http://127.0.0.1:9100/healthz",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.name",
+      "from": null,
+      "to": "queue-worker",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.runAsUser",
+      "from": null,
+      "to": "svc-queue",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.serviceName",
+      "from": null,
+      "to": "queue-worker.service",
+      "class": "requires_approval"
+    }
+  ],
+  "errors": []
+}

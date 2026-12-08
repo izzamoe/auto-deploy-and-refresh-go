@@ -1,0 +1,25 @@
+{
+  "appId": "app-1",
+  "new": false,
+  "changes": [
+    {
+      "path": "app.binaryPath",
+      "from": "/opt/web-api/web-api",
+      "to": "/opt/other/other",
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.hardening",
+      "from": true,
+      "to": false,
+      "class": "requires_approval"
+    },
+    {
+      "path": "app.runAsUser",
+      "from": "svc-web",
+      "to": "root",
+      "class": "requires_approval"
+    }
+  ],
+  "errors": []
+}

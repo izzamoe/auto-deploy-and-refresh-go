@@ -1,0 +1,42 @@
+{
+  "appId": "app-1",
+  "new": false,
+  "changes": [
+    {
+      "path": "app.args",
+      "from": [
+        "--port=8080"
+      ],
+      "to": [
+        "--port=8080",
+        "--log=json"
+      ],
+      "class": "safe"
+    },
+    {
+      "path": "app.env.LOG_LEVEL",
+      "from": "info",
+      "to": "debug",
+      "class": "safe"
+    },
+    {
+      "path": "app.healthUrl",
+      "from": "http://127.0.0.1:8080/healthz",
+      "to": "http://127.0.0.1:8080/ready",
+      "class": "safe"
+    },
+    {
+      "path": "app.soakSec",
+      "from": 0,
+      "to": 120,
+      "class": "safe"
+    },
+    {
+      "path": "app.startupTimeoutSec",
+      "from": 30,
+      "to": 60,
+      "class": "safe"
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,12 @@
+version: 1
+app:
+  name: web-api
+  healthUrl: http://127.0.0.1:8080/ready
+  startupTimeoutSec: 60
+  soakSec: 120
+  args: ["--port=8080", "--log=json"]
+  env:
+    - name: LOG_LEVEL
+      value: debug
+    - name: DB_PASSWORD
+      secret: true
