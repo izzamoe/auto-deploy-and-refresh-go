@@ -14,6 +14,8 @@
 | `COOKIE_SECURE` | `true` | `Secure` flag and `__Host-` name of the session cookie. Serving the admin over plain HTTP requires `COOKIE_SECURE=false`, otherwise the browser drops the cookie and login silently fails. |
 | `TRUSTED_PROXY_CIDRS` | empty | Comma-separated CIDRs/IPs of the reverse proxy whose `CF-Connecting-IP`/`X-Forwarded-For` are trusted as the client address. **Required behind Cloudflare, `cloudflared` or any proxy** (see below). |
 | `GITHUB_TOKEN` | empty | Raises the GitHub API rate limit and enables private-repository artifact downloads. Can also be stored in the database from the admin UI. |
+| `GITLAB_TOKEN` | empty | GitLab access token (`read_api`) for apps whose provider is `gitlab`: reads releases and downloads assets of private projects. Can also be stored in the database from the admin UI, which wins. |
+| `GITLAB_BASE_URL` | `https://gitlab.com` | GitLab instance for `gitlab` apps; set it for a self-managed GitLab. Can also be stored from the admin UI, which wins. |
 | `SELF_SERVICE_NAME` | `auto-deploy.service` | This service's own systemd unit, read by the admin log viewer. |
 
 ## Bootstrap-only variables
@@ -25,7 +27,8 @@ Once any application exists they are ignored — manage applications in the admi
 ## Per-application settings
 
 Held in SQLite, not in the environment, and edited on the app's page in the admin UI:
-target binary path, systemd unit name, GitHub repository, artifact name, enabled flag, the
+target binary path, systemd unit name, release provider (`github` or `gitlab`), repository
+path, artifact name, enabled flag, the
 token hash, per-app environment variables injected into the deployed unit, and per-app
 command-line arguments appended to that unit's `ExecStart` line after the binary path.
 

@@ -16,7 +16,7 @@ func TestAppStore_InputValidatorBackstop(t *testing.T) {
 	}
 
 	var seen []string
-	s.SetInputValidator(func(binaryPath, serviceName, githubRepo, artifactName string) error {
+	s.SetInputValidator(func(provider, binaryPath, serviceName, githubRepo, artifactName string) error {
 		seen = append(seen, binaryPath)
 		if binaryPath == "/bad" {
 			return errors.New("binaryPath: nope")

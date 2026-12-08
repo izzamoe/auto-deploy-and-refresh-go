@@ -41,6 +41,7 @@ const (
 // Sections of settings.changed and account.changed.
 const (
 	SectionGitHub   = "github"
+	SectionGitLab   = "gitlab"
 	SectionTelegram = "telegram"
 	SectionProfile  = "profile"
 	SectionTokens   = "tokens"

@@ -291,6 +291,7 @@ func TestMutationEvents_Table(t *testing.T) {
 		s := e.dial(t, e.cookie)
 		s.sub(t, "r1", nil, mutevTopic("settings"))
 		ghToken := "ghp_mutevMutevMutev0123456789abcdef"
+		glToken := "glpat-mutevMutevMutev0123456789"
 		botToken, appHash := "123456:MUTEV-bot-token-9f8e7d", "mutevapphash0123456789abcdef"
 
 		m := s.mark()
@@ -298,12 +299,16 @@ func TestMutationEvents_Table(t *testing.T) {
 		s.expect(t, m, "POST /github -> settings/settings.changed{section:github}", mutevSection("settings", "settings.changed", "github"))
 
 		m = s.mark()
+		e.mustDo(t, "PUT", "/settings/gitlab", e.cookie, map[string]any{"token": glToken, "baseUrl": "https://gitlab.example.com"}, http.StatusOK)
+		s.expect(t, m, "PUT /settings/gitlab -> settings/settings.changed{section:gitlab}", mutevSection("settings", "settings.changed", "gitlab"))
+
+		m = s.mark()
 		e.mustDo(t, "POST", "/telegram", e.cookie, map[string]any{
 			"appId": 12345, "appHash": appHash, "botToken": botToken, "chatUsername": "@mutev", "enabled": true,
 		}, http.StatusOK)
 		s.expect(t, m, "POST /telegram -> settings/settings.changed{section:telegram}", mutevSection("settings", "settings.changed", "telegram"))
 
-		mutevNoSecrets(t, []*mutevSocket{s}, map[string]string{"github token": ghToken, "telegram bot token": botToken, "telegram appHash": appHash})
+		mutevNoSecrets(t, []*mutevSocket{s}, map[string]string{"github token": ghToken, "gitlab token": glToken, "telegram bot token": botToken, "telegram appHash": appHash})
 	})
 
 	t.Run("account", func(t *testing.T) {
@@ -449,6 +454,10 @@ func newMutevEnv(t *testing.T) *mutevEnv {
 	mutevMust(t, err)
 	argsStore, err := store.NewAppArgsStore(db)
 	mutevMust(t, err)
+	glStore, err := store.NewGitLabConfigStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ghStore, err := store.NewGitHubConfigStore(db)
 	mutevMust(t, err)
 	tgStore, err := store.NewTelegramConfigStore(db)
@@ -494,15 +503,16 @@ func newMutevEnv(t *testing.T) *mutevEnv {
 	tg := NewTelegramConfigHandler(ctx, tgStore, filepath.Join(dir, "telegram-session.json"), coord)
 	tg.newManager = func(telegram.Config) telegramManagerLifecycle { return &fakeTelegramManager{} }
 	ghHandler := NewGitHubConfigHandler(ghStore, contractTokenSetter{}, "")
+	glHandler := NewGitLabConfigHandler(glStore, contractGitLabClient{}, "", "")
 	envHandler := NewAppEnvHandler(apps, envStore)
 	argsHandler := NewAppArgsHandler(apps, argsStore)
 	apiHandler := NewAdminAPIHandler(apps, queue, tracker, cancelService)
-	releasesHandler := NewReleasesHandler(apps, &contractReleaseLister{})
+	releasesHandler := NewReleasesHandler(apps, &contractReleaseLister{}, nil)
 	unitHandler := NewServiceUnitAdminHandler(apps, envStore, argsStore)
 	systemHandler := NewSystemLogsHandler("auto-deploy.service")
 
 	mutevWire(t, hub,
-		apiHandler, envHandler, argsHandler, unitHandler, ghHandler, tg, tokensHandler, accountHandler,
+		apiHandler, envHandler, argsHandler, unitHandler, ghHandler, glHandler, tg, tokensHandler, accountHandler,
 		sessionHandler, releasesHandler, systemHandler,
 		queue, apps, cancelService, coord, tracker, adm, mgr, users, sessions, tokens, envStore, argsStore, ghStore, tgStore,
 	)
@@ -517,6 +527,7 @@ func newMutevEnv(t *testing.T) *mutevEnv {
 	RegisterAccountRoutesHertz(h, accountHandler, mw)
 	RegisterTelegramRoutesHertz(h, tg, mw)
 	RegisterGitHubRoutesHertz(h, ghHandler, mw)
+	RegisterGitLabRoutesHertz(h, glHandler, mw)
 	RegisterAppEnvRoutesHertz(h, envHandler, mw)
 	RegisterAppArgsRoutesHertz(h, argsHandler, mw)
 	RegisterAdminAPIRoutesHertz(h, apiHandler, mw)

@@ -41,7 +41,7 @@ export const idApps = {
   "apps.deployDialog.select": "Pilih tag rilis",
   "apps.deployDialog.loading": "Memuat rilis…",
   "apps.deployDialog.manual": "Tag (mis. v1.2.3)",
-  "apps.deployDialog.manualHint": "Daftar rilis tidak tersedia; isi tag secara manual.",
+  "apps.deployDialog.manualHint": "Daftar rilis {provider} tidak tersedia; isi tag secara manual.",
   "apps.deployDialog.submit": "Deploy",
   "apps.deployDialog.queued": "Deploy {tag} masuk antrean.",
   "apps.service.label": "Service",

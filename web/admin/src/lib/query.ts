@@ -25,6 +25,7 @@ export const queryKeys = {
   stats: ["stats"] as const,
   statsRange: (range: string) => ["stats", { range }] as const,
   github: ["github"] as const,
+  gitlab: ["gitlab"] as const,
   telegram: ["telegram"] as const,
   systemLogs: (lines: number) => ["system-logs", { lines }] as const,
   releases: (appId: string) => ["releases", appId] as const,

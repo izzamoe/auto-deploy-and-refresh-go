@@ -90,6 +90,7 @@ describe("parseFrame: the contract examples", () => {
     expect(parseFrame(EX.service)).toEqual({ kind: "service.status", appId: "a1", state: "failed", seq: 46, topic: "service" });
     expect(parseFrame(EX.stats)).toEqual({ kind: "stats.changed", reasons: ["job", "window"], seq: 47, topic: "stats" });
     expect(parseFrame(EX.settings)).toEqual({ kind: "settings.changed", section: "telegram", seq: 48, topic: "settings" });
+    expect(parseFrame(EX.settings.replace('"telegram"', '"gitlab"'))).toEqual({ kind: "settings.changed", section: "gitlab", seq: 48, topic: "settings" });
     expect(parseFrame(EX.account)).toEqual({ kind: "account.changed", section: "tokens", seq: 49, topic: "account" });
     expect(parseFrame(EX.logsLines)).toEqual({ kind: "logs.lines", topic: "logs:system", lines: [{ ts: "2026-11-25T10:00:00Z", priority: 6, message: "started" }], cursor: "s=1;i=2" });
     expect(parseFrame(EX.logsGap)).toEqual({ kind: "logs.gap", topic: "logs:system", dropped: 12, reason: "rate" });

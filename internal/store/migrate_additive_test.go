@@ -460,3 +460,57 @@ func TestMigrate_OldStoresWorkOnMigratedDB(t *testing.T) {
 		t.Fatalf("Delete: %v", err)
 	}
 }
+
+// specs/003 migration v2: apps.provider defaults to github for rows written before it
+// (by the previous binary, which never names the column) and gitlab_config exists.
+func TestMigrateV2_ProviderColumnAndGitLabConfig(t *testing.T) {
+	db := newTestDB(t)
+	q, err := NewDeployQueue(db, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	// A pre-003 apps table: created without the provider column, one row in it.
+	mustExec(t, db, `CREATE TABLE apps (
+		id TEXT PRIMARY KEY, name TEXT NOT NULL, webhook_secret_hash TEXT NOT NULL UNIQUE,
+		binary_path TEXT NOT NULL UNIQUE, service_name TEXT NOT NULL UNIQUE,
+		github_repo TEXT NOT NULL, artifact_name TEXT NOT NULL,
+		enabled INTEGER NOT NULL DEFAULT 1, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
+	mustExec(t, db, `INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name) VALUES ('old', 'old', 'h', '/opt/o/o', 'o.service', 'o/r', 'o')`)
+	if _, err := NewAdminUserStore(db); err != nil {
+		t.Fatal(err)
+	}
+	// Migrate before any AppStore: v1 adds the settings columns, v2 the provider.
+	if err := Migrate(db); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	checkColumns(t, db, "apps", []colWant{{name: "provider", typ: "TEXT", notNull: true, dflt: "'github'"}})
+	checkColumns(t, db, "gitlab_config", []colWant{
+		{name: "id", typ: "TEXT", pk: true},
+		{name: "base_url", typ: "TEXT", notNull: true, dflt: "'https://gitlab.com'"},
+		{name: "token", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "updated_at", typ: "DATETIME", dflt: "CURRENT_TIMESTAMP"},
+	})
+	var provider string
+	if err := db.QueryRow(`SELECT provider FROM apps WHERE id = 'old'`).Scan(&provider); err != nil || provider != "github" {
+		t.Fatalf("pre-003 row provider = %q (err %v), want github", provider, err)
+	}
+	var v2 int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 2`).Scan(&v2); err != nil || v2 != 1 {
+		t.Fatalf("version 2 recorded %d times (err %v)", v2, err)
+	}
+	// The new store reads the old row; the old binary's INSERT (no provider) still works.
+	s, err := NewAppStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.Get("old"); err != nil || a.Provider != ProviderGitHub {
+		t.Fatalf("Get old = %+v, %v", a, err)
+	}
+	mustExec(t, db, `INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name) VALUES ('old2', 'old2', 'h2', '/opt/o/o2', 'o2.service', 'o/r', 'o')`)
+	if a, err := s.Get("old2"); err != nil || a.Provider != ProviderGitHub {
+		t.Fatalf("Get old2 = %+v, %v", a, err)
+	}
+}

@@ -468,6 +468,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/settings/gitlab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getGitLabConfig"];
+        put: operations["saveGitLabConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/telegram": {
         parameters: {
             query?: never;
@@ -622,8 +638,10 @@ export interface components {
             name: string;
             binaryPath: string;
             serviceName: string;
+            /** @description Path repo di provider: owner/repo (GitHub) atau group[/subgroup]/project (GitLab) */
             githubRepo: string;
             artifactName: string;
+            provider: components["schemas"]["Provider"];
             enabled: boolean;
             /** @description BARU (FR-047). Kosong = root. */
             runAsUser?: string;
@@ -656,9 +674,15 @@ export interface components {
             binaryPath: string;
             /** @description Cocok ValidateServiceUnitName; tidak diawali tanda minus */
             serviceName: string;
+            /** @description Path repo. GitHub: owner/repo (tepat dua segmen). GitLab: group/project atau group/subgroup/project. */
             githubRepo: string;
             /** @description Tanpa slash, tanpa .., tanpa karakter kontrol */
             artifactName: string;
+            /**
+             * @description BARU (specs/003). Create: kosong = github. Update: kosong = pertahankan provider tersimpan. GitLab tidak boleh requireDigest=true.
+             * @enum {string}
+             */
+            provider?: "github" | "gitlab";
             /** @default true */
             enabled: boolean;
             runAsUser?: string;
@@ -749,6 +773,18 @@ export interface components {
             log: string;
             /** @description BARU (FR-058) */
             truncated?: boolean;
+        };
+        /**
+         * @description Provider rilis app (specs/003); app lama = github
+         * @enum {string}
+         */
+        Provider: "github" | "gitlab";
+        GitLabConfig: {
+            /** @description URL instance GitLab efektif (default https://gitlab.com) */
+            baseUrl: string;
+            tokenSet: boolean;
+            /** @enum {string} */
+            tokenSource: "database" | "environment" | "none";
         };
         GitHubConfig: {
             /** @description Dimask */
@@ -2007,6 +2043,72 @@ export interface operations {
                         status: "updated";
                         config: components["schemas"]["GitHubConfig"];
                     };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getGitLabConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Konfigurasi GitLab (token tidak pernah dikirim) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitLabConfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    saveGitLabConfig: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description URL absolut http(s); kosong = pertahankan */
+                    baseUrl?: string;
+                    /** @description Kosong = pertahankan token lama */
+                    token?: string;
+                    /**
+                     * @description true = hapus token tersimpan
+                     * @default false
+                     */
+                    clearToken?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Tersimpan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "updated";
+                    } & components["schemas"]["GitLabConfig"];
                 };
             };
             400: components["responses"]["BadRequest"];

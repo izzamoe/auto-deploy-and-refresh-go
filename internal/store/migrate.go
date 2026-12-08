@@ -21,6 +21,7 @@ type migration struct {
 // migrations is the ordered registry applied by Migrate.
 var migrations = []migration{
 	{version: 1, name: "additive hardening schema: sessions, api tokens, app/job columns", up: migrateV1Additive},
+	{version: 2, name: "release provider: apps.provider, gitlab_config", up: migrateV2Provider},
 }
 
 // columnAdd is one ALTER TABLE ... ADD COLUMN of data-model §2.
@@ -91,6 +92,35 @@ func migrateV1Additive(tx *sql.Tx) error {
 		if _, err := tx.Exec(stmt); err != nil {
 			return fmt.Errorf("%w (statement: %.60s)", err, stmt)
 		}
+	}
+	return nil
+}
+
+// v2Columns adds the per-app release provider (specs/003). The DEFAULT keeps every
+// existing row a GitHub app, and the previous binary never names the column, so it
+// keeps starting and deploying on the migrated database.
+var v2Columns = []columnAdd{
+	{"apps", "provider", "provider TEXT NOT NULL DEFAULT 'github'"},
+}
+
+// gitlabConfigDDL is the single-row GitLab settings table (id = 'config'). The
+// GitLabConfigStore runs the same DDL from its constructor, so it works before
+// Migrate has run.
+const gitlabConfigDDL = `CREATE TABLE IF NOT EXISTS gitlab_config (
+	id         TEXT PRIMARY KEY,
+	base_url   TEXT NOT NULL DEFAULT 'https://gitlab.com',
+	token      TEXT NOT NULL DEFAULT '',
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+)`
+
+func migrateV2Provider(tx *sql.Tx) error {
+	for _, c := range v2Columns {
+		if err := addColumnIfMissing(tx, c.table, c.column, c.definition); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(gitlabConfigDDL); err != nil {
+		return fmt.Errorf("%w (statement: create gitlab_config)", err)
 	}
 	return nil
 }

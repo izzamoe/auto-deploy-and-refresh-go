@@ -25,9 +25,11 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/download"
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/gitlab"
 	"github.com/izzamoe/auto-deploy/internal/llmstxt"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
+	"github.com/izzamoe/auto-deploy/internal/vcs"
 	"github.com/izzamoe/auto-deploy/internal/webhook"
 )
 
@@ -144,11 +146,11 @@ func main() {
 		deploy.RecoverInterrupted(paths)
 	}
 	// FR-040 backstop: from here on the store itself refuses an app whose binaryPath,
-	// serviceName, githubRepo or artifactName is unsafe (the API validates first). It is
-	// installed AFTER the legacy bootstrap above so an existing single-app install keeps
-	// starting.
-	appStore.SetInputValidator(func(binaryPath, serviceName, githubRepo, artifactName string) error {
-		if errs := deploy.ValidateAppInput(deploy.AppInput{BinaryPath: binaryPath, ServiceName: serviceName, GithubRepo: githubRepo, ArtifactName: artifactName}); len(errs) > 0 {
+	// serviceName, githubRepo (repo path), artifactName or provider is unsafe (the API
+	// validates first). It is installed AFTER the legacy bootstrap above so an existing
+	// single-app install keeps starting.
+	appStore.SetInputValidator(func(provider, binaryPath, serviceName, githubRepo, artifactName string) error {
+		if errs := deploy.ValidateAppInput(deploy.AppInput{Provider: provider, BinaryPath: binaryPath, ServiceName: serviceName, GithubRepo: githubRepo, ArtifactName: artifactName}); len(errs) > 0 {
 			return fmt.Errorf("%s: %s", errs[0].Field, errs[0].Message)
 		}
 		return nil
@@ -171,8 +173,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	githubClient := github.NewClient(serviceCfg.GitHubToken)
+	// specs/003: a GitLab app resolves its artifact through the GitLab Releases API;
+	// the resolver routes every deploy (and digest lookup) by the app's provider.
+	gitlabClient := gitlab.NewClient(serviceCfg.GitLabToken, serviceCfg.GitLabBaseURL)
+	artifactResolver := &vcs.Resolver{GitHub: githubClient, GitLab: gitlabClient}
 	coord := coordinator.NewCoordinator(appStore, q, func(app *store.App, jobID, tag string) (store.DownloadSummary, error) {
-		return deploy.DeployArtifactContext(ctx, app, jobID, tag, tracker, dlClient, cancelService, githubClient)
+		return deploy.DeployArtifactContext(ctx, app, jobID, tag, tracker, dlClient, cancelService, artifactResolver)
 	}, tracker)
 	coord.SetLogCapturer(deploy.CaptureServiceLogsSince)
 	coord.SetEventSink(adminEventHub) // job_status after every terminal MarkDone (events-ws.md 3.4)
@@ -240,7 +246,7 @@ func main() {
 	tokensHandler := admin.NewTokensHandler(apiTokens)
 	adminEventHub.SetTokenChecker(tokensHandler) // 4401 when a socket's API token is revoked (T089 CR-4)
 	accountHandler := admin.NewAccountHandler(adminUsers, sessionMgr, filepath.Join(filepath.Dir(serviceCfg.QueueDBPath), store.InitialAdminPasswordFile))
-	releasesHandler := admin.NewReleasesHandler(appStore, githubClient)
+	releasesHandler := admin.NewReleasesHandler(appStore, githubClient, gitlabClient)
 	releasesHandler.SetDeployQueue(q) // a new job of an app expires its cached releases (T047)
 	githubConfigStore, err := store.NewGitHubConfigStore(db)
 	if err != nil {
@@ -251,6 +257,16 @@ func main() {
 	githubConfigHandler := admin.NewGitHubConfigHandler(githubConfigStore, githubClient, serviceCfg.GitHubToken)
 	if err := githubConfigHandler.Reload(); err != nil {
 		slog.Warn("github config reload failed", "err", err)
+	}
+	gitlabConfigStore, err := store.NewGitLabConfigStore(db)
+	if err != nil {
+		slog.Error("gitlab config store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	gitlabConfigHandler := admin.NewGitLabConfigHandler(gitlabConfigStore, gitlabClient, serviceCfg.GitLabToken, serviceCfg.GitLabBaseURL)
+	if err := gitlabConfigHandler.Reload(); err != nil {
+		slog.Warn("gitlab config reload failed", "err", err)
 	}
 	appEnvStore, err := store.NewAppEnvStore(db)
 	if err != nil {
@@ -275,6 +291,7 @@ func main() {
 	appArgsHandler.SetEventPublisher(adminEventHub)
 	serviceUnitHandler.SetEventPublisher(adminEventHub)
 	githubConfigHandler.SetEventPublisher(adminEventHub)
+	gitlabConfigHandler.SetEventPublisher(adminEventHub)
 	telegramHandler.SetEventPublisher(adminEventHub)
 	tokensHandler.SetEventPublisher(adminEventHub)
 	accountHandler.SetEventPublisher(adminEventHub)
@@ -304,6 +321,7 @@ func main() {
 	admin.RegisterAccountRoutesHertz(h, accountHandler, authMW)
 	admin.RegisterTelegramRoutesHertz(h, telegramHandler, authMW)
 	admin.RegisterGitHubRoutesHertz(h, githubConfigHandler, authMW)
+	admin.RegisterGitLabRoutesHertz(h, gitlabConfigHandler, authMW)
 	admin.RegisterAppEnvRoutesHertz(h, appEnvHandler, authMW)
 	admin.RegisterAppArgsRoutesHertz(h, appArgsHandler, authMW)
 	admin.RegisterAdminAPIRoutesHertz(h, adminAPIHandler, authMW)
