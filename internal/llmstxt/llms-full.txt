@@ -573,6 +573,8 @@ matches what the binary actually serves.
 | POST | `/admin/api/v1/jobs/:job_id/cancel` | admin session |
 | GET | `/admin/api/v1/jobs/:job_id/logs` | admin session |
 | GET | `/admin/api/v1/jobs/:job_id/wait` | admin session |
+| POST | `/admin/api/v1/manifests/apply` | public |
+| POST | `/admin/api/v1/manifests/plan` | public |
 | GET | `/admin/api/v1/proposals` | public |
 | POST | `/admin/api/v1/proposals` | public |
 | GET | `/admin/api/v1/proposals/:proposal_id` | public |

@@ -32,7 +32,7 @@ func names(tools []Tool) []string {
 	return out
 }
 
-// the contract order of §3 (plan_manifest/apply_manifest arrive with Fase 3, T098)
+// the contract order of §3
 var contractOrder = []string{
 	"autodeploy_get_context",
 	"autodeploy_get_app_context",
@@ -47,6 +47,8 @@ var contractOrder = []string{
 	"autodeploy_propose",
 	"autodeploy_get_proposal",
 	"autodeploy_execute_proposal",
+	"autodeploy_plan_manifest",
+	"autodeploy_apply_manifest",
 	"autodeploy_list_audit",
 	"autodeploy_submit_feedback",
 }
@@ -64,14 +66,14 @@ func TestMCP_ToolsListPerScope(t *testing.T) {
 			"autodeploy_get_context", "autodeploy_deploy_and_wait", "autodeploy_rollback_to", "autodeploy_submit_feedback"}},
 		{"read-only", []string{auth.ScopeAppsRead, auth.ScopeLogsRead}, []string{
 			"autodeploy_get_context", "autodeploy_get_app_context", "autodeploy_get_deploy", "autodeploy_preflight",
-			"autodeploy_diagnose_failed_deploy", "autodeploy_get_logs", "autodeploy_service", "autodeploy_get_proposal", "autodeploy_submit_feedback"}},
+			"autodeploy_diagnose_failed_deploy", "autodeploy_get_logs", "autodeploy_service", "autodeploy_get_proposal", "autodeploy_plan_manifest", "autodeploy_submit_feedback"}},
 		{"config", []string{auth.ScopeAppsRead, auth.ScopeConfigWrite}, []string{
 			"autodeploy_get_context", "autodeploy_get_app_context", "autodeploy_get_deploy", "autodeploy_preflight",
-			"autodeploy_diagnose_failed_deploy", "autodeploy_set_config", "autodeploy_service", "autodeploy_get_proposal", "autodeploy_submit_feedback"}},
+			"autodeploy_diagnose_failed_deploy", "autodeploy_set_config", "autodeploy_service", "autodeploy_get_proposal", "autodeploy_plan_manifest", "autodeploy_apply_manifest", "autodeploy_submit_feedback"}},
 		{"dangerous", []string{auth.ScopeAppsRead, auth.ScopeDangerous}, []string{
 			"autodeploy_get_context", "autodeploy_get_app_context", "autodeploy_get_deploy", "autodeploy_preflight",
 			"autodeploy_diagnose_failed_deploy", "autodeploy_service", "autodeploy_propose", "autodeploy_get_proposal",
-			"autodeploy_execute_proposal", "autodeploy_submit_feedback"}},
+			"autodeploy_execute_proposal", "autodeploy_plan_manifest", "autodeploy_submit_feedback"}},
 		{"secrets", []string{auth.ScopeSecretsWrite}, []string{
 			"autodeploy_get_context", "autodeploy_propose", "autodeploy_execute_proposal", "autodeploy_submit_feedback"}},
 		{"audit", []string{auth.ScopeAuditRead}, []string{
@@ -181,6 +183,8 @@ var minimalArgs = map[string]string{
 	"autodeploy_propose":                `{"action":"service.stop","app":"alpha","params":{},"reason":"maintenance"}`,
 	"autodeploy_get_proposal":           `{"proposalId":"p1"}`,
 	"autodeploy_execute_proposal":       `{"proposalId":"p1"}`,
+	"autodeploy_plan_manifest":          `{"manifest":"version: 1\napp:\n  name: alpha\n"}`,
+	"autodeploy_apply_manifest":         `{"planId":"plan-1"}`,
 	"autodeploy_list_audit":             `{}`,
 	"autodeploy_submit_feedback":        `{"text":"the preflight hint was unclear"}`,
 }
@@ -408,6 +412,8 @@ func TestMCP_AnnotationsMatchTheContractTable(t *testing.T) {
 		"autodeploy_propose":                {false, false, false, false},
 		"autodeploy_get_proposal":           {true, false, true, false},
 		"autodeploy_execute_proposal":       {false, true, false, false},
+		"autodeploy_plan_manifest":          {true, false, true, false},
+		"autodeploy_apply_manifest":         {false, false, false, false},
 		"autodeploy_list_audit":             {true, false, true, false},
 		"autodeploy_submit_feedback":        {false, false, true, false},
 	}
@@ -468,6 +474,7 @@ func TestMCP_MutatingToolsCountAgainstTheRateLimit(t *testing.T) {
 	mutating := map[string]bool{
 		"autodeploy_deploy_and_wait": true, "autodeploy_rollback_to": true, "autodeploy_set_config": true,
 		"autodeploy_service": true, "autodeploy_propose": true, "autodeploy_execute_proposal": true, "autodeploy_submit_feedback": true,
+		"autodeploy_apply_manifest": true,
 	}
 	for _, tool := range reg.List(scoped(auth.AllScopes()...)) {
 		if tool.Mutating != mutating[tool.Name] {

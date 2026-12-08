@@ -284,6 +284,32 @@
     }
   },
   {
+    "name": "autodeploy_plan_manifest",
+    "description": "Read an auto-deploy.yaml manifest and show what applying it would change, without changing anything: each change says safe or requires_approval. Returns a planId valid for 30 minutes. A manifest never carries a secret value (it is refused with secret_in_manifest); a secret variable is only named, and set with a proposal.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "manifest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "description": "The auto-deploy.yaml text (version 1, at most 64 KiB). It never carries a secret value."
+        }
+      },
+      "required": [
+        "manifest"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "autodeploy_submit_feedback",
     "description": "Tell the owner something about this server that would help agents (an unclear hint, a missing field). Stored once per requestId; limited to 10 a hour per token. Redacted before it is stored.",
     "inputSchema": {

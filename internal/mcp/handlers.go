@@ -25,6 +25,8 @@ func NewHandlers(s *Services) map[string]Handler {
 		"autodeploy_propose":                s.mutating("propose", s.propose),
 		"autodeploy_get_proposal":           s.getProposal,
 		"autodeploy_execute_proposal":       s.mutating("execute_proposal", s.executeProposal),
+		"autodeploy_plan_manifest":          s.planManifest,
+		"autodeploy_apply_manifest":         s.mutating("apply_manifest", s.applyManifest),
 		"autodeploy_list_audit":             s.listAudit,
 		"autodeploy_submit_feedback":        s.mutating("submit_feedback", s.submitFeedback),
 	}

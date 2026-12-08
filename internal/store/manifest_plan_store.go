@@ -54,6 +54,9 @@ func NewManifestPlanStore(db *sql.DB) (*ManifestPlanStore, error) {
 	return &ManifestPlanStore{db: db, now: time.Now}, nil
 }
 
+// SetClock replaces the clock the store reads (tests).
+func (s *ManifestPlanStore) SetClock(now func() time.Time) { s.now = now }
+
 // Create stores p as a new plan that expires ManifestPlanTTL from now and returns it with its
 // id (16 random bytes, hex) and times set.
 func (s *ManifestPlanStore) Create(p ManifestPlan) (*ManifestPlan, error) {

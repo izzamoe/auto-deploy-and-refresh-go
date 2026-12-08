@@ -664,6 +664,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/manifests/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003 (L, FR-055). Baca auto-deploy.yaml v1 dan tampilkan perubahan yang akan terjadi, tanpa mengubah apa pun (scope apps:read; app harus ada di grant token). Plan berlaku 30 menit. Manifest tidak boleh memuat nilai secret (secret_in_manifest, 400); nilai tidak pernah diulang di respons. */
+        post: operations["planManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/manifests/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003 (L, FR-055). Terapkan plan satu kali (scope config:write). Bagian safe langsung diterapkan; untuk token scoped, bagian requires_approval (dan app baru) menjadi SATU usulan (butuh scope dangerous). Sesi dan token legacy_full menerapkan semuanya langsung. Kode galat memakai ulang kode usulan: proposal_stale (409, keadaan app berubah), proposal_expired (410, lewat 30 menit), proposal_already_executed (409, plan sudah dipakai). */
+        post: operations["applyManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/jobs/{jobId}": {
         parameters: {
             query?: never;
@@ -966,6 +1000,52 @@ export interface components {
             /** @description Skema per action (contracts/proposals.md); divalidasi ketat server */
             params: Record<string, never>;
             reason: string;
+        };
+        ManifestPlanRequest: {
+            /** @description Teks auto-deploy.yaml (version 1, maksimum 64 KiB) */
+            manifest: string;
+        };
+        ManifestChange: {
+            /** @description mis. app.healthUrl, app.env.LOG_LEVEL */
+            path: string;
+            /** @description Nilai tersimpan; null untuk yang baru. Secret tidak pernah berisi nilai. */
+            from: unknown;
+            /** @description Nilai manifest; null untuk variabel yang dihapus; "(secret)" untuk secret yang hanya disebut. */
+            to: unknown;
+            /** @enum {string} */
+            class: "safe" | "requires_approval";
+        };
+        ManifestError: {
+            field?: string;
+            code: string;
+            /** @description Tidak pernah memuat nilai dari manifest */
+            message: string;
+        };
+        ManifestPlan: {
+            planId?: string;
+            /** @description Nama app */
+            app: string;
+            /** @description Kosong untuk app baru */
+            appId?: string;
+            new: boolean;
+            changes: components["schemas"]["ManifestChange"][];
+            errors: components["schemas"]["ManifestError"][];
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        ManifestApplyRequest: {
+            planId: string;
+        };
+        ManifestApplyResult: {
+            appId?: string;
+            /** @description Path yang sudah diterapkan */
+            applied: string[];
+            /** @description Id usulan yang dibuat untuk sisanya */
+            proposals: string[];
+            skipped?: {
+                path: string;
+                reason: string;
+            }[];
         };
         /** @enum {string} */
         Scope: "apps:read" | "logs:read" | "deploy" | "config:write" | "secrets:write" | "dangerous" | "audit:read";
@@ -3204,6 +3284,64 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+        };
+    };
+    planManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManifestPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Plan dibuat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestPlan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    applyManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManifestApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterapkan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestApplyResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

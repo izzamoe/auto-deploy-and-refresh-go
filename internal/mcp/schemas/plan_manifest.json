@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "manifest": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 65536,
+      "description": "The auto-deploy.yaml text (version 1, at most 64 KiB). It never carries a secret value."
+    }
+  },
+  "required": [
+    "manifest"
+  ]
+}

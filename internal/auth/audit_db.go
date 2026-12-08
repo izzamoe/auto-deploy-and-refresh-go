@@ -405,6 +405,10 @@ func routeEvent(method, template string) string {
 		return "settings.telegram_changed"
 	case "POST /webhook":
 		return "deploy.webhook"
+	case "POST /manifests/plan":
+		return "manifest.planned"
+	case "POST /manifests/apply":
+		return "manifest.applied"
 	case "POST /proposals":
 		return "proposal.created"
 	case "POST /proposals/:proposal_id/approve":

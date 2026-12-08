@@ -42,6 +42,7 @@ type Services struct {
 	Env         *ops.Env
 	Args        *store.AppArgsStore
 	Proposals   *ops.Proposals
+	Manifests   *ops.Manifests
 	Feedback    *store.FeedbackStore
 	Audit       *store.AuditStore
 	Idempotency httpx.IdempotencyStore
@@ -155,6 +156,14 @@ func mapOpsError(err error) CallResult {
 		return sec("proposal_already_executed", "The proposal was already executed")
 	case errors.Is(err, ops.ErrProposalExpired):
 		return toolError("proposal_expired", "The proposal expired", "Propose it again.", false)
+	case errors.Is(err, store.ErrManifestPlanNotFound):
+		return errNotFound("Plan")
+	case errors.Is(err, store.ErrManifestPlanExpired):
+		return toolError("proposal_expired", "The plan expired", "Plan the manifest again.", false)
+	case errors.Is(err, store.ErrManifestPlanApplied):
+		return sec("proposal_already_executed", "The plan was already applied")
+	case errors.Is(err, ops.ErrManifestPlanStale):
+		return toolError("proposal_stale", "The app changed after the plan was made", "Plan the manifest again.", false)
 	case errors.Is(err, ops.ErrReauthRequired):
 		return sec("reauth_required", "The owner's password is required")
 	case errors.Is(err, ops.ErrUnsupportedAction):

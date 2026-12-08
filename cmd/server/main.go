@@ -406,6 +406,13 @@ func main() {
 		db.Close()
 		os.Exit(1)
 	}
+	manifestPlanStore, err := store.NewManifestPlanStore(db)
+	if err != nil {
+		slog.Error("manifest plan store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	manifestsSvc := ops.NewManifests(ops.ManifestsConfig{Apps: appStore, Env: configEnvOps, Args: appArgsStore, Plans: manifestPlanStore})
 	proposalsSvc = ops.NewProposals(ops.ProposalsConfig{
 		Store: proposalStore,
 		Apps:  appStore,
@@ -416,11 +423,14 @@ func main() {
 			}
 			return secretSource.Redactor(appID).Redact(text)
 		}),
-		Actions: admin.NewProposalActions(admin.ProposalActionDeps{
+		Actions: append(admin.NewProposalActions(admin.ProposalActionDeps{
 			API: adminAPIHandler, Env: appEnvHandler, Unit: serviceUnitHandler,
 			GitHub: githubConfigHandler, Telegram: telegramHandler,
-		}),
+		}), admin.NewManifestSensitiveAction(adminAPIHandler, manifestsSvc)),
 	})
+	manifestsSvc.SetProposals(proposalsSvc)
+	manifestsHandler := admin.NewManifestsHandler(manifestsSvc, adminAPIHandler)
+	manifestsHandler.StartSweeper(ctx, 10*time.Minute)
 	proposalsHandler := admin.NewProposalsHandler(proposalsSvc, accountHandler.Reauth()) // 003 F: the password check of a highest approval shares the account limiter
 	proposalsHandler.StartSweeper(ctx, time.Minute)
 	startCrashloopWatch(ctx, appStore, q, ops.NewCrashloopNotifier(func() ops.Notifier { return coord }, func(appID, text string) string {
@@ -439,6 +449,7 @@ func main() {
 	tokensHandler.SetEventPublisher(adminEventHub)
 	accountHandler.SetEventPublisher(adminEventHub)
 	proposalsHandler.SetEventPublisher(adminEventHub)
+	manifestsHandler.SetEventPublisher(adminEventHub)
 	proposalsHandler.SetTrustsProxy(clientIPs.TrustsRemote)
 	h := server.New(
 		server.WithHostPorts(serviceCfg.ListenAddr),
@@ -481,6 +492,7 @@ func main() {
 		Jobs:        jobsHandler,
 		Context:     contextHandler,
 		Proposals:   proposalsHandler,
+		Manifests:   manifestsHandler,
 		MCP: mcp.NewServer(mcp.Config{
 			Auth:           auth.NewTokenAuthenticator(apiTokens, adminUsers, nil),
 			ClientIPs:      clientIPs,
@@ -490,7 +502,7 @@ func main() {
 			Tools: mcp.NewToolRegistry(mcp.NewHandlers(&mcp.Services{
 				Apps: appStore, Queue: q, Waiter: jobWaiter, Context: contextOps,
 				Preflight: preflightOps, Diagnose: diagnoseOps, Rollback: rollbackOps, ConfigApply: configApply,
-				Env: configEnvOps, Args: appArgsStore, Proposals: proposalsSvc, Feedback: feedbackStore,
+				Env: configEnvOps, Args: appArgsStore, Proposals: proposalsSvc, Manifests: manifestsSvc, Feedback: feedbackStore,
 				Audit: auditStore, Idempotency: idempotency,
 				ServiceDetails: deploy.InspectService,
 				ServiceControl: func(appID, action string, before, after func()) (*ops.ControlResult, error) {

@@ -18,6 +18,7 @@ tags:
   - name: webhook
   - name: deploy-token
   - name: proposals
+  - name: manifests
 security:
   - sessionCookie: []
   - bearerToken: []
@@ -1109,6 +1110,48 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "410": { $ref: "#/components/responses/Gone" }
+  /admin/api/v1/manifests/plan:
+    post:
+      tags: [manifests]
+      operationId: planManifest
+      summary: "BARU 003 (L, FR-055). Baca auto-deploy.yaml v1 dan tampilkan perubahan yang akan terjadi, tanpa mengubah apa pun (scope apps:read; app harus ada di grant token). Plan berlaku 30 menit. Manifest tidak boleh memuat nilai secret (secret_in_manifest, 400); nilai tidak pernah diulang di respons."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManifestPlanRequest" }
+      responses:
+        "200":
+          description: Plan dibuat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManifestPlan" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/manifests/apply:
+    post:
+      tags: [manifests]
+      operationId: applyManifest
+      summary: "BARU 003 (L, FR-055). Terapkan plan satu kali (scope config:write). Bagian safe langsung diterapkan; untuk token scoped, bagian requires_approval (dan app baru) menjadi SATU usulan (butuh scope dangerous). Sesi dan token legacy_full menerapkan semuanya langsung. Kode galat memakai ulang kode usulan: proposal_stale (409, keadaan app berubah), proposal_expired (410, lewat 30 menit), proposal_already_executed (409, plan sudah dipakai)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManifestApplyRequest" }
+      responses:
+        "200":
+          description: Diterapkan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManifestApplyResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
   /admin/api/v1/jobs/{jobId}:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -1697,6 +1740,59 @@ components:
         appId: { type: string }
         params: { type: object, description: "Skema per action (contracts/proposals.md); divalidasi ketat server" }
         reason: { type: string, minLength: 1, maxLength: 1000 }
+    ManifestPlanRequest:
+      type: object
+      additionalProperties: false
+      required: [manifest]
+      properties:
+        manifest: { type: string, minLength: 1, maxLength: 65536, description: "Teks auto-deploy.yaml (version 1, maksimum 64 KiB)" }
+    ManifestChange:
+      type: object
+      required: [path, from, to, class]
+      properties:
+        path: { type: string, description: "mis. app.healthUrl, app.env.LOG_LEVEL" }
+        from: { description: "Nilai tersimpan; null untuk yang baru. Secret tidak pernah berisi nilai." }
+        to: { description: "Nilai manifest; null untuk variabel yang dihapus; \"(secret)\" untuk secret yang hanya disebut." }
+        class: { type: string, enum: [safe, requires_approval] }
+    ManifestError:
+      type: object
+      required: [code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string, description: "Tidak pernah memuat nilai dari manifest" }
+    ManifestPlan:
+      type: object
+      required: [app, new, changes, errors]
+      properties:
+        planId: { type: string }
+        app: { type: string, description: "Nama app" }
+        appId: { type: string, description: "Kosong untuk app baru" }
+        new: { type: boolean }
+        changes: { type: array, items: { $ref: "#/components/schemas/ManifestChange" } }
+        errors: { type: array, items: { $ref: "#/components/schemas/ManifestError" } }
+        expiresAt: { type: string, format: date-time }
+    ManifestApplyRequest:
+      type: object
+      additionalProperties: false
+      required: [planId]
+      properties:
+        planId: { type: string, minLength: 1 }
+    ManifestApplyResult:
+      type: object
+      required: [applied, proposals]
+      properties:
+        appId: { type: string }
+        applied: { type: array, items: { type: string }, description: "Path yang sudah diterapkan" }
+        proposals: { type: array, items: { type: string }, description: "Id usulan yang dibuat untuk sisanya" }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [path, reason]
+            properties:
+              path: { type: string }
+              reason: { type: string }
     Scope:
       type: string
       enum: ["apps:read", "logs:read", deploy, "config:write", "secrets:write", dangerous, "audit:read"]

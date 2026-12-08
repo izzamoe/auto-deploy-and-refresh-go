@@ -40,6 +40,7 @@ type Deps struct {
 	Jobs        *admin.JobsHandler      // 003 FR-024, FR-026
 	Context     *admin.ContextHandler   // 003 FR-038
 	Proposals   *admin.ProposalsHandler // 003 FR-030..FR-037
+	Manifests   *admin.ManifestsHandler // 003 FR-055
 	MCP         *mcp.Server             // 003 FR-037: POST /mcp
 }
 
@@ -75,6 +76,7 @@ func RegisterAll(h *server.Hertz, d Deps) {
 	admin.RegisterJobRoutesHertz(h, d.Jobs, d.AuthMW)
 	admin.RegisterContextRoutesHertz(h, d.Context, d.AuthMW)
 	admin.RegisterProposalRoutesHertz(h, d.Proposals, d.AuthMW)
+	admin.RegisterManifestRoutesHertz(h, d.Manifests, d.AuthMW)
 	// /mcp has no AuthMW: the endpoint checks its own Bearer token (internal/mcp).
 	h.POST("/mcp", d.MCP.Handle)
 	h.GET("/mcp", d.MCP.NotAllowed)

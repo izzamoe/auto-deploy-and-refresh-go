@@ -156,6 +156,13 @@ var ScopeRegistry = map[string]RouteScope{
 	k("GET", v1+"/proposals/:proposal_id"):          {Scope: ScopeAppsRead},
 	k("POST", v1+"/proposals/:proposal_id/execute"): {Scope: ScopeAny},
 
+	// Manifests (003 L, FR-055): a plan only reads (apps:read; the apps it names must be in the
+	// grant, which internal/ops checks because the app comes from the body); applying changes
+	// settings (config:write) and turns the sensitive part into a proposal, which needs the
+	// dangerous scope: internal/ops decides that per plan.
+	k("POST", v1+"/manifests/plan"):  {Scope: ScopeAppsRead},
+	k("POST", v1+"/manifests/apply"): {Scope: ScopeConfigWrite},
+
 	// 404 catch-alls of the v1 namespace: they reveal nothing.
 	k("GET", v1):             {Scope: ScopeAny},
 	k("POST", v1):            {Scope: ScopeAny},
