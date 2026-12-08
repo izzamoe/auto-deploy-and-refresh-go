@@ -655,6 +655,11 @@ func rollbackInstalled(app *store.App, tracker *progress.ProgressTracker, backup
 		}
 		return WithFailureCode(FailRollbackFailed, err)
 	}
+	// 003 FR-046: the restored binary is checked too. Only evidence that it is dead (the unit
+	// failed or stopped, or it restarts itself in a loop) makes the rollback unhealthy.
+	if dead := rollbackBinaryDead(app.ServiceName); dead != nil {
+		return WithFailureCode(FailRollbackUnhealthy, fmt.Errorf("%w; the rolled-back binary is also unhealthy: %v; %w", cause, dead, store.ErrRolledBack))
+	}
 	return fmt.Errorf("%w; rolled back to the previous binary and restarted it: %w", cause, store.ErrRolledBack)
 }
 

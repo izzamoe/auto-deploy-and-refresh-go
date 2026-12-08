@@ -60,9 +60,9 @@ type Coordinator struct {
 	logCapturer func(serviceName string, since time.Time) string
 	// releaseCache keeps the binary of a succeeded deploy for an offline rollback (003 FR-045).
 	releaseCache ReleaseCache
-	events      cancel.EventSink
-	wg          sync.WaitGroup
-	wake        chan struct{} // buffered(1): "look at the queue now" (FR-048)
+	events       cancel.EventSink
+	wg           sync.WaitGroup
+	wake         chan struct{} // buffered(1): "look at the queue now" (FR-048)
 
 	mu         sync.Mutex
 	activeApps map[string]bool
@@ -400,7 +400,13 @@ func (c *Coordinator) runDeploy(app store.App, jobID, tag string) {
 		c.notify(fmt.Sprintf("✅ %s: deploy of %s succeeded", app.Name, tag))
 	} else {
 		slog.Error("coordinator: deploy failed", "app", app.ID, "tag", tag, "err", err)
-		c.notify(fmt.Sprintf("❌ %s: deploy of %s failed: %s", app.Name, tag, c.redact(app.ID, errMsg)))
+		if failureCode == deploy.FailRollbackUnhealthy {
+			// 003 FR-046: the previous binary is dead as well, so nothing is serving: say so first.
+			c.notify(fmt.Sprintf("🚨 %s: deploy of %s failed and the rolled-back binary is also unhealthy (%s); the service needs your attention now: %s",
+				app.Name, tag, deploy.FailRollbackUnhealthy, c.redact(app.ID, errMsg)))
+		} else {
+			c.notify(fmt.Sprintf("❌ %s: deploy of %s failed: %s", app.Name, tag, c.redact(app.ID, errMsg)))
+		}
 	}
 }
 

@@ -211,5 +211,5 @@ func TestFailureCode_SuccessAndUnclassified(t *testing.T) {
 // Rows whose source arrives with a later task of 003.
 func TestFailureCode_LaterRows(t *testing.T) {
 	t.Run("unit_write_failed", func(t *testing.T) { t.Skip("source arrives with the atomic config apply (Fase 2, T083)") })
-	t.Run("rollback_unhealthy", func(t *testing.T) { t.Skip("source arrives with the post-rollback health check (Fase 2, T082)") })
+	// rollback_unhealthy has its source now: rollback_health_test.go (Fase 2, T082).
 }

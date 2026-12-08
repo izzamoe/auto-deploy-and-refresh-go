@@ -859,7 +859,9 @@ func TestDeployFailureStageLifecycle(t *testing.T) {
 	for i := 0; i < int(healthMaxWait/healthInterval); i++ {
 		want = append(want, progress.ProgressStageHealthcheck)
 	}
-	want = append(want, progress.ProgressStageRollback, progress.ProgressStageRollback)
+	// 003 FR-046: the rollback restart is followed by one more "rollback" stage, the watch of the
+	// restored binary (is-active samples; inactive here, so it ends at the first sample).
+	want = append(want, progress.ProgressStageRollback, progress.ProgressStageRollback, progress.ProgressStageRollback)
 	if !equalStrings(stages, want) {
 		t.Fatalf("stages = %v, want %v", stages, want)
 	}
