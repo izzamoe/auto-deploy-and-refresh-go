@@ -325,9 +325,25 @@ func main() {
 	if exposed {
 		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)
 	}
+	// 003 FR-045: the validated binaries of the last N releases of each app stay on the data disk,
+	// so a rollback works without GitHub. Filled by the coordinator after a successful deploy.
+	releaseCacheStore, err := store.NewReleaseCacheStore(db)
+	if err != nil {
+		slog.Error("release cache store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	releaseCache := deploy.NewReleaseCache(deploy.ReleaseCacheConfig{
+		Dir:       filepath.Join(filepath.Dir(serviceCfg.QueueDBPath), "releases"),
+		PerApp:    serviceCfg.ReleaseCachePerApp,
+		Store:     releaseCacheStore,
+		Installed: q.InstalledTag,
+	})
+	coord.SetReleaseCache(releaseCache)
 	var proposalsSvc *ops.Proposals // built below, once the handlers whose changes it runs exist
 	contextOps := ops.NewContext(appStore, q, appEnvStore, envFlags, appArgsStore, ops.ContextConfig{
 		Version: llmstxt.Version, ListenExposure: exposed, Releases: contextReleases(githubClient),
+		CacheBytes: releaseCache.Bytes,
 		Proposals: func(g ops.Grant) []any { return pendingProposals(proposalsSvc, g) },
 	})
 	contextHandler := admin.NewContextHandler(contextOps) // 003 FR-038

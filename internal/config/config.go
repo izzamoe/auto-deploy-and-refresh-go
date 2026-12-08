@@ -53,6 +53,9 @@ type ServiceConfig struct {
 	// ArtifactWait (ARTIFACT_WAIT_SEC, default 120, 0 = off, Q20): how long a webhook deploy
 	// waits for a release asset that is still being uploaded (003 FR-067).
 	ArtifactWait time.Duration
+	// ReleaseCachePerApp (RELEASE_CACHE_PER_APP, default 3, 0 = off, R-H1): how many released
+	// binaries per app are kept on disk for an offline rollback (003 FR-045, NFR-013).
+	ReleaseCachePerApp int
 }
 
 // Bounds of SERVICE_WATCH_INTERVAL (data-model.md "ServiceWatcher").
@@ -133,6 +136,11 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		return nil, fmt.Errorf("ARTIFACT_WAIT_SEC must be a number of seconds (0 = off), got %q", os.Getenv("ARTIFACT_WAIT_SEC"))
 	}
 
+	cachePerApp, err := strconv.Atoi(envOrDefault("RELEASE_CACHE_PER_APP", "3"))
+	if err != nil || cachePerApp < 0 {
+		return nil, fmt.Errorf("RELEASE_CACHE_PER_APP must be a number of releases per app (0 = off), got %q", os.Getenv("RELEASE_CACHE_PER_APP"))
+	}
+
 	appEnvDir := envOrDefault("APP_ENV_DIR", "/etc/auto-deploy/env")
 	if !filepath.IsAbs(appEnvDir) {
 		return nil, fmt.Errorf("APP_ENV_DIR must be an absolute path, got %q", appEnvDir)
@@ -166,6 +174,7 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		JobWaitPerCredential: waitPerCred,
 		JobWaitGlobal:        waitGlobal,
 		ArtifactWait:         time.Duration(artifactWaitSec) * time.Second,
+		ReleaseCachePerApp:   cachePerApp,
 	}, nil
 }
 

@@ -58,6 +58,8 @@ type Coordinator struct {
 	// redactorFor gives the redactor of an app for the deploy notification (003 FR-016).
 	redactorFor func(appID string) *redact.Redactor
 	logCapturer func(serviceName string, since time.Time) string
+	// releaseCache keeps the binary of a succeeded deploy for an offline rollback (003 FR-045).
+	releaseCache ReleaseCache
 	events      cancel.EventSink
 	wg          sync.WaitGroup
 	wake        chan struct{} // buffered(1): "look at the queue now" (FR-048)
@@ -117,6 +119,32 @@ func (c *Coordinator) redact(appID, text string) string {
 		return redact.Text(text)
 	}
 	return fn(appID).Redact(text)
+}
+
+// ReleaseCache is what the coordinator needs of the release cache: keep the binary installed at
+// binaryPath as the release tag of the app; its sha256 is the one the deploy verified.
+type ReleaseCache interface {
+	Add(appID, tag, binaryPath, sha256 string) error
+}
+
+// SetReleaseCache makes a succeeded deploy fill the release cache. A cache that fails (a full
+// disk) is a warning only: the deploy has succeeded. Safe to call before Start; nil disables it.
+func (c *Coordinator) SetReleaseCache(rc ReleaseCache) {
+	c.mu.Lock()
+	c.releaseCache = rc
+	c.mu.Unlock()
+}
+
+func (c *Coordinator) cacheRelease(app store.App, tag, sha string) {
+	c.mu.Lock()
+	rc := c.releaseCache
+	c.mu.Unlock()
+	if rc == nil || sha == "" {
+		return
+	}
+	if err := rc.Add(app.ID, tag, app.BinaryPath, sha); err != nil {
+		slog.Warn("coordinator: release not cached; a rollback to it will download again", "app", app.ID, "tag", tag, "err", err)
+	}
 }
 
 // SetNotifier attaches a Telegram (or other) notifier used to announce
@@ -367,6 +395,7 @@ func (c *Coordinator) runDeploy(app store.App, jobID, tag string) {
 	c.captureJobLog(app.ServiceName, jobID, deployStart)
 
 	if success {
+		c.cacheRelease(app, tag, summary.SHA256)
 		slog.Info("coordinator: deploy succeeded", "app", app.ID, "tag", tag)
 		c.notify(fmt.Sprintf("✅ %s: deploy of %s succeeded", app.Name, tag))
 	} else {
