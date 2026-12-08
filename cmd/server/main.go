@@ -426,6 +426,9 @@ func main() {
 		Actions: append(admin.NewProposalActions(admin.ProposalActionDeps{
 			API: adminAPIHandler, Env: appEnvHandler, Unit: serviceUnitHandler,
 			GitHub: githubConfigHandler, Telegram: telegramHandler,
+			// 003 M: the server has no configured public URL, so the webhook URL of a registered
+			// app is relative ("/webhook"); the agent knows the origin it reached the server on.
+			Register: ops.NewRegister(ops.RegisterConfig{Apps: appStore, Service: mcpServiceOps}),
 		}), admin.NewManifestSensitiveAction(adminAPIHandler, manifestsSvc)),
 	})
 	manifestsSvc.SetProposals(proposalsSvc)

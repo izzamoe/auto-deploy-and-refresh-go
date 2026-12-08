@@ -34,6 +34,7 @@ type ProposalActionDeps struct {
 	Unit     *ServiceUnitAdminHandler
 	GitHub   *GitHubConfigHandler
 	Telegram *TelegramConfigHandler
+	Register *ops.Register // app.register (003 M)
 }
 
 // NewProposalActions builds the actions for the given handlers.
@@ -41,6 +42,9 @@ func NewProposalActions(d ProposalActionDeps) []ops.Action {
 	var out []ops.Action
 	if d.API != nil {
 		out = append(out, &appCreateAction{d.API}, &appDeleteAction{d.API}, &appUpdateAction{d.API}, &rotateSecretAction{d.API})
+	}
+	if d.Register != nil && d.API != nil {
+		out = append(out, &appRegisterAction{d.API, d.Register})
 	}
 	if d.Env != nil && d.API != nil { // the env fingerprint also covers the app row
 		out = append(out, &envSecretSetAction{d.Env, d.API.store}, &envSecretUnsetAction{d.Env, d.API.store})
@@ -231,12 +235,17 @@ func (a *appCreateAction) Describe(_ string, params map[string]any) (string, []o
 // Fingerprint covers the names an app must not collide with (name, service name, binary path),
 // so a collision that appeared after the approval makes the proposal stale.
 func (a *appCreateAction) Fingerprint(_ string, _ map[string]any) (string, error) {
-	apps, err := a.h.store.List()
+	return appNamesFingerprint(a.h.store)
+}
+
+// appNamesFingerprint is the fingerprint of the names a new app must not collide with.
+func appNamesFingerprint(apps *store.AppStore) (string, error) {
+	list, err := apps.List()
 	if err != nil {
 		return "", err
 	}
-	rows := make([]string, 0, len(apps))
-	for _, x := range apps {
+	rows := make([]string, 0, len(list))
+	for _, x := range list {
 		rows = append(rows, x.Name+"|"+x.ServiceName+"|"+x.BinaryPath)
 	}
 	sort.Strings(rows)
