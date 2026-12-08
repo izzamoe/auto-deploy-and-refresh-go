@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/mcp"
 )
 
@@ -248,6 +249,54 @@ func TestFullDocumentStatesTheArtifactConstraints(t *testing.T) {
 	} {
 		if !strings.Contains(full, want) {
 			t.Errorf("llms-full.txt does not state the artifact constraint %q", want)
+		}
+	}
+}
+
+// TestTroubleshootingNamesOnlyRealFailureCodes keeps the troubleshooting section honest: every
+// failureCode it puts in a table cell exists in the closed enum, and the claims that went stale
+// (a fixed 30 s window, Restart=always, an architecture mismatch that installs) are gone.
+func TestTroubleshootingNamesOnlyRealFailureCodes(t *testing.T) {
+	known := map[string]bool{}
+	for _, c := range deploy.AllFailureCodes() {
+		known[c] = true
+	}
+	full := string(Full())
+	start := strings.Index(full, "| `failureCode` | Cause |")
+	if start < 0 {
+		t.Fatal("troubleshooting table with a failureCode column is missing")
+	}
+	table := full[start:]
+	if end := strings.Index(table, "\n\n"); end >= 0 {
+		table = table[:end]
+	}
+	rows := 0
+	for _, line := range strings.Split(table, "\n")[2:] {
+		cell := strings.SplitN(strings.TrimPrefix(line, "| "), " | ", 2)[0]
+		for _, part := range strings.Split(cell, "/") {
+			code := strings.Trim(strings.TrimSpace(part), "`")
+			if !known[code] {
+				t.Errorf("troubleshooting names failure code %q that does not exist", code)
+			}
+			rows++
+		}
+	}
+	if rows < 15 {
+		t.Errorf("only %d failure codes documented, want at least 15", rows)
+	}
+	for _, stale := range []string{
+		"Restart=always`",
+		"installs\n   fine, then fails to execute",
+		"more than about 30 seconds",
+		"within 30 seconds, restarted itself",
+	} {
+		if strings.Contains(full, stale) {
+			t.Errorf("stale claim still in the guide: %q", stale)
+		}
+	}
+	for _, want := range []string{"artifact_arch_mismatch", "Restart=on-failure", "startupTimeoutSec", "soakSec"} {
+		if !strings.Contains(full, want) {
+			t.Errorf("guide does not mention %q", want)
 		}
 	}
 }

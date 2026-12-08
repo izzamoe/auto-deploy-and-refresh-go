@@ -86,10 +86,13 @@ The queued job runs through these phases, visible on the app's history page:
 5. **Restart** — `systemctl restart <unit>`
 6. **Health check** — three consecutive samples two seconds apart in which
    `systemctl is-active <unit>` reports `active` and the restart counter (`NRestarts`)
-   has not moved, within a 30 s cap; when the app has a `healthUrl` it must also answer 2xx
+   has not moved, within the app's `startupTimeoutSec` (default 30 s); when the app has a
+   `healthUrl` it must also answer 2xx. When the app has a `soakSec` the server then keeps
+   watching it for that long (every 10 s) and a crash or a restart in that window fails
+   the deploy too
 7. **Rollback** — on health-check failure, `.bak` is restored and the unit restarted again
 
-The health check gives the service up to 30 seconds to become `active` and stay up for
-three samples. A unit that takes longer to become ready, or that restarts itself while the
-samples are taken (a crash loop under `Restart=always`), is rolled back even though the
-binary is fine.
+A unit that takes longer than `startupTimeoutSec` to become ready, or that restarts itself
+while it is watched (a crash loop), is rolled back even though the binary is fine. The
+job then carries the `failureCode` `health_timeout`, `health_crashloop` or
+`health_url_failed`.

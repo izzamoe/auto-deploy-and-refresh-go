@@ -389,13 +389,16 @@ The queued job runs through these phases, visible on the app's history page:
 5. **Restart** — `systemctl restart <unit>`
 6. **Health check** — three consecutive samples two seconds apart in which
    `systemctl is-active <unit>` reports `active` and the restart counter (`NRestarts`)
-   has not moved, within a 30 s cap; when the app has a `healthUrl` it must also answer 2xx
+   has not moved, within the app's `startupTimeoutSec` (default 30 s); when the app has a
+   `healthUrl` it must also answer 2xx. When the app has a `soakSec` the server then keeps
+   watching it for that long (every 10 s) and a crash or a restart in that window fails
+   the deploy too
 7. **Rollback** — on health-check failure, `.bak` is restored and the unit restarted again
 
-The health check gives the service up to 30 seconds to become `active` and stay up for
-three samples. A unit that takes longer to become ready, or that restarts itself while the
-samples are taken (a crash loop under `Restart=always`), is rolled back even though the
-binary is fine.
+A unit that takes longer than `startupTimeoutSec` to become ready, or that restarts itself
+while it is watched (a crash loop), is rolled back even though the binary is fine. The
+job then carries the `failureCode` `health_timeout`, `health_crashloop` or
+`health_url_failed`.
 
 ---
 
@@ -416,37 +419,62 @@ binary is fine.
 ## The webhook returned 202 but nothing deployed
 
 The pipeline is done at this point; these fail inside the server and show up on the app's
-history page.
+history page. Every failed job carries a stable `failureCode` (job object, history page, and
+the `autodeploy_get_deploy` / `autodeploy_diagnose_failed_deploy` tools). Match on the code,
+not on the message text.
 
-| Server-side error | Cause |
+| `failureCode` | Cause |
 | --- | --- |
-| `download failed` / 404 | Asset filename does not match the configured artifact name **exactly**, or the tag has no such asset, or the release was still uploading when the webhook fired. |
-| `not an ELF executable` | The asset is an archive (`.zip`, `.tar.gz`), an installer, or a non-Linux build. Publish the raw binary. |
-| `empty artifact` / `too small` | The build produced a zero-byte or truncated file — usually a build step that failed without failing the job. |
-| `download too large` | Asset exceeds 100 MiB. Build with `-ldflags "-s -w"`. |
-| `restart service` error | The systemd unit name configured for the app does not exist on the host. Owner-side configuration, not a pipeline problem. |
-| Rolled back after health check | The unit was not `active` for three consecutive samples two seconds apart within 30 seconds, restarted itself while being sampled, or the configured `healthUrl` did not answer 2xx. |
-| `edit app: <field> is invalid (...)` | The app was stored before input validation became stricter (binary path, service name, repository or artifact name). Owner-side: open the app in the admin UI, correct the field, save. |
-| digest mismatch / missing digest | The release's published SHA-256 for the asset does not match the download, or the app requires a digest and the asset has none. Rebuild and republish the asset. |
+| `artifact_not_found` / `download_failed` | Asset filename does not match the configured artifact name **exactly**, or the tag has no such asset, or the release was still uploading when the webhook fired (retryable), or the download kept failing after retries. |
+| `github_auth` | GitHub refused access (401/403): the server's GitHub token is missing, expired or cannot read the repository. Owner-side. |
+| `artifact_invalid_elf` | The asset is not a Linux ELF executable: an archive (`.zip`, `.tar.gz`), an installer, a script or a non-Linux build. Publish the raw binary. |
+| `artifact_arch_mismatch` | The binary is an ELF for another CPU architecture than this host. It is rejected **before** anything is installed, so the running version is untouched. Rebuild for the host architecture (see `/llms.txt`). |
+| `artifact_empty` | The build produced a zero-byte or truncated file — usually a build step that failed without failing the job. |
+| `artifact_too_large` | Asset exceeds 100 MiB. Build with `-ldflags "-s -w"`. |
+| `artifact_digest_mismatch` / `artifact_digest_missing` | The release's published SHA-256 for the asset does not match the download, or the app requires a digest and the release publishes none. Rebuild and republish the asset. |
+| `unit_missing` / `restart_failed` | The systemd unit configured for the app does not exist on the host, or systemd could not restart it. Owner-side configuration, not a pipeline problem. |
+| `health_timeout` / `health_crashloop` / `health_url_failed` | The unit was not stably `active` within the app's startup window, restarted itself while being watched (or during the soak window, if one is set), or the configured `healthUrl` did not answer 2xx in time. The server rolls back; see the next section. |
+| `rollback_unavailable` / `rollback_unhealthy` / `rollback_failed` | There was no previous binary to go back to (first deploy), or the restored binary is unhealthy too, or it could not be restored. The owner must look at the host. |
+| `app_invalid` | The app was stored before input validation became stricter (binary path, service name, repository or artifact name). Owner-side: open the app in the admin UI, correct the field, save. |
+| `install_failed` / `unit_write_failed` | Writing the binary, unit or env file on the host failed (permissions, read-only filesystem, disk full). Owner-side. |
+
+Other codes (`canceled`, `interrupted`, `process_crashed`, `superseded`, `app_disabled`,
+`internal_error`) say what they mean; the closed list with a hint and a `retryable` flag for
+each is the `FailureCode` enum of the OpenAPI document.
+
+A self-deploy of this server's own release asset is a special case: the project's release
+asset is a `.zip`, not a raw binary, so it cannot be deployed through the app pipeline
+as is (`artifact_invalid_elf`). Publish the raw binary as a separate asset for an app, or
+install the server's release with its own installer.
 
 ## Diagnosing a rollback
 
-A rollback means the binary downloaded, validated, and installed cleanly — so the artifact
-contract was satisfied and the problem is the application itself. Likely causes, in order:
+A rollback (`health_timeout`, `health_crashloop` or `health_url_failed`) means the binary
+downloaded, validated, and installed cleanly — so the artifact contract was satisfied and
+the problem is the application itself. Likely causes, in order:
 
-1. **Wrong architecture.** A binary for the wrong arch is a valid ELF file and installs
-   fine, then fails to execute. This host is `{{GOOS}}/{{GOARCH}}`; confirm the build used
-   exactly that, and that `file <asset>` reported `{{ARCH_UNAME}}`.
-2. **Missing runtime configuration.** The app crashes on startup for want of an
+1. **Missing runtime configuration.** The app crashes on startup for want of an
    environment variable. These are managed per app in the admin UI, not by the pipeline.
-3. **Slow startup.** The service needs more than about 30 seconds to reach `active`, or
-   restarts itself while the health check samples it.
+2. **Slow startup.** The service needs longer than the app's `startupTimeoutSec` (default
+   30 s, 5–300) to become stably `active`. Raise `startupTimeoutSec` for an app that is
+   slow to start, or fix the startup.
+3. **Crash after start.** The service starts, then dies later. The default check only
+   watches the startup window. Set `soakSec` (0–600, default 0 = no soak) on the app and the
+   server keeps watching for that long after the app is healthy; a crash or a rising
+   restart counter in that window is `health_crashloop` and is rolled back.
 4. **Dynamic linking.** A binary built with `CGO_ENABLED=1` may need shared libraries the
    host lacks. Build with `CGO_ENABLED=0` when possible.
 
-Note that a unit with `Restart=always` can report `active` while crash-looping, so a
-"successful" deploy is not proof the application is healthy. Check the app's logs from the
-admin UI.
+A binary for the wrong architecture is not on this list: it is rejected before install as
+`artifact_arch_mismatch` (this host is `{{GOOS}}/{{GOARCH}}`; `file <asset>` should report
+`{{ARCH_UNAME}}`).
+
+The units this server writes use `Restart=on-failure`, so a crashing app is restarted by
+systemd and can report `active` between crashes. The health check therefore also watches the
+restart counter (`NRestarts`): a restart during the startup window or the soak window is a
+crash loop, not a success. Outside those windows a "successful" deploy is still not proof
+the application stays healthy. Check the app's logs from the admin UI, or let the crash-loop
+notification tell you.
 
 ## Deploy never appears at all
 
