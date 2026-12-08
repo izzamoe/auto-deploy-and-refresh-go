@@ -28,6 +28,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/llmstxt"
 	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
+	"github.com/izzamoe/auto-deploy/internal/redact"
 	"github.com/izzamoe/auto-deploy/internal/store"
 	"github.com/izzamoe/auto-deploy/internal/webhook"
 )
@@ -341,6 +342,13 @@ func main() {
 	proposalsSvc = ops.NewProposals(ops.ProposalsConfig{
 		Store: proposalStore,
 		Apps:  appStore,
+		// FR-035: the owner hears of a proposal on Telegram (no approve button; the text is redacted per app).
+		Notifier: ops.NewProposalNotifier(func() ops.Notifier { return coord }, func(appID, text string) string {
+			if appID == "" {
+				return redact.Text(text)
+			}
+			return secretSource.Redactor(appID).Redact(text)
+		}),
 		Actions: admin.NewProposalActions(admin.ProposalActionDeps{
 			API: adminAPIHandler, Env: appEnvHandler, Unit: serviceUnitHandler,
 			GitHub: githubConfigHandler, Telegram: telegramHandler,
@@ -361,6 +369,7 @@ func main() {
 	tokensHandler.SetEventPublisher(adminEventHub)
 	accountHandler.SetEventPublisher(adminEventHub)
 	proposalsHandler.SetEventPublisher(adminEventHub)
+	proposalsHandler.SetTrustsProxy(clientIPs.TrustsRemote)
 	h := server.New(
 		server.WithHostPorts(serviceCfg.ListenAddr),
 		server.WithReadTimeout(45*time.Second),

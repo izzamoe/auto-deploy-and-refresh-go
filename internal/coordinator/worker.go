@@ -486,6 +486,10 @@ func (c *Coordinator) captureJobLog(serviceName, jobID string, since time.Time) 
 	}
 }
 
+// Notify sends a text through the notifier in use now (it follows the Telegram settings when
+// they are saved). Other services (proposal announcements) share the deploy notifier this way.
+func (c *Coordinator) Notify(text string) { c.notify(text) }
+
 // notify announces a deploy outcome via the configured Notifier, if any.
 func (c *Coordinator) notify(text string) {
 	c.mu.Lock()

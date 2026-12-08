@@ -51,8 +51,14 @@ func grantOf(p auth.Principal, ok bool) ops.Grant {
 
 // requestBase is scheme://host of the request, for the webhook URL.
 func (h *ContextHandler) requestBase(c *app.RequestContext) string {
+	return requestOrigin(c, h.trustsProxy)
+}
+
+// requestOrigin is scheme://host of the request; X-Forwarded-Proto is believed only when the
+// peer is a trusted proxy (trusts; nil = never). Empty when the request has no host.
+func requestOrigin(c *app.RequestContext, trusts func(remote net.Addr) bool) string {
 	scheme := string(c.URI().Scheme())
-	if proto := string(c.GetHeader("X-Forwarded-Proto")); proto != "" && h.trustsProxy != nil && h.trustsProxy(c.RemoteAddr()) {
+	if proto := string(c.GetHeader("X-Forwarded-Proto")); proto != "" && trusts != nil && trusts(c.RemoteAddr()) {
 		scheme = strings.ToLower(proto)
 	}
 	host := string(c.Host())

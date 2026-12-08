@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strings"
+	"net"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -25,8 +25,14 @@ import (
 type ProposalsHandler struct {
 	ops    *ops.Proposals
 	reauth *auth.Reauth
+	// trustsProxy says whether X-Forwarded-Proto of the connection is believed; nil = never.
+	trustsProxy func(remote net.Addr) bool
 	eventPublisher
 }
+
+// SetTrustsProxy gives the handler the trusted-proxy rule used to read the request origin (the
+// Telegram message links to the Approvals page on it).
+func (h *ProposalsHandler) SetTrustsProxy(fn func(remote net.Addr) bool) { h.trustsProxy = fn }
 
 // NewProposalsHandler builds the handler. reauth verifies the owner's password to approve a
 // highest-class proposal; share the one of the account handler so wrong passwords on either
@@ -65,12 +71,12 @@ func (h *ProposalsHandler) StartSweeper(ctx context.Context, interval time.Durat
 
 // proposalCaller is who asks: a session (no token), a legacy_full token or a scoped token with
 // its grant.
-func proposalCaller(c *app.RequestContext) ops.Caller {
+func (h *ProposalsHandler) proposalCaller(c *app.RequestContext) ops.Caller {
 	p, ok := auth.PrincipalFrom(c)
 	if !ok {
 		return ops.Caller{}
 	}
-	caller := ops.Caller{Scoped: p.IsScoped()}
+	caller := ops.Caller{Scoped: p.IsScoped(), BaseURL: requestOrigin(c, h.trustsProxy)}
 	if p.Kind == auth.KindToken {
 		caller.TokenID, caller.TokenName = p.TokenID, p.TokenName
 		caller.Scopes, caller.AppIDs = p.Scopes, p.AppIDs
@@ -166,7 +172,7 @@ func (h *ProposalsHandler) CreateProposalHertz(ctx context.Context, c *app.Reque
 			httpx.FieldError{Field: "params", Code: httpx.CodeValidationFailed, Message: "params must be an object"})
 		return
 	}
-	v, err := h.ops.Create(proposalCaller(c), ops.ProposeRequest{Action: body.Action, AppID: body.AppID, Params: body.Params, Reason: body.Reason})
+	v, err := h.ops.Create(h.proposalCaller(c), ops.ProposeRequest{Action: body.Action, AppID: body.AppID, Params: body.Params, Reason: body.Reason})
 	if err != nil {
 		writeProposalError(c, err)
 		return
@@ -189,7 +195,7 @@ func (h *ProposalsHandler) ListProposalsHertz(ctx context.Context, c *app.Reques
 			httpx.FieldError{Field: "status", Code: httpx.CodeValidationFailed, Message: "unknown status"})
 		return
 	}
-	caller := proposalCaller(c)
+	caller := h.proposalCaller(c)
 	if appID != "" && !caller.AllowsApp(appID) {
 		writeError(c, consts.StatusNotFound, httpx.CodeNotFound, "Not found")
 		return
@@ -204,7 +210,7 @@ func (h *ProposalsHandler) ListProposalsHertz(ctx context.Context, c *app.Reques
 
 // GetProposalHertz handles GET /proposals/:proposal_id.
 func (h *ProposalsHandler) GetProposalHertz(ctx context.Context, c *app.RequestContext) {
-	v, err := h.ops.Get(proposalCaller(c), c.Param("proposal_id"))
+	v, err := h.ops.Get(h.proposalCaller(c), c.Param("proposal_id"))
 	if err != nil {
 		writeProposalError(c, err)
 		return
@@ -293,7 +299,7 @@ func (h *ProposalsHandler) RejectProposalHertz(ctx context.Context, c *app.Reque
 func (h *ProposalsHandler) ExecuteProposalHertz(ctx context.Context, c *app.RequestContext) {
 	id := c.Param("proposal_id")
 	auth.SetAuditParams(c, map[string]any{"proposalId": id})
-	res, err := h.ops.Execute(proposalCaller(c), id, ops.BeforeRun(func() {
+	res, err := h.ops.Execute(h.proposalCaller(c), id, ops.BeforeRun(func() {
 		auth.AuditAttempt(c, "proposal.execute", "proposalId", id) // FR-018: before the action runs
 	}))
 	if err != nil {
@@ -326,5 +332,3 @@ func RegisterProposalRoutesHertz(h *server.Hertz, handler *ProposalsHandler, aut
 	api.POST("/proposals/:proposal_id/reject", handler.RejectProposalHertz)
 	api.POST("/proposals/:proposal_id/execute", handler.ExecuteProposalHertz)
 }
-
-var _ = strings.TrimSpace

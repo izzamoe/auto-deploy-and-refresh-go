@@ -179,6 +179,8 @@ type ProposalsConfig struct {
 	Actions []Action
 	Now     func() time.Time // default time.Now
 	TTL     time.Duration    // default DefaultProposalTTL
+	// Notifier is told about every proposal created (Telegram, FR-035); nil = nobody.
+	Notifier ProposalAnnouncer
 }
 
 // Proposals is the proposal service.
@@ -282,6 +284,9 @@ func (p *Proposals) Create(c Caller, req ProposeRequest) (*ProposalView, error) 
 	view.Summary, view.Diff = prepared.Summary, prepared.Diff
 	if view.Diff == nil {
 		view.Diff = []DiffField{}
+	}
+	if p.cfg.Notifier != nil {
+		p.cfg.Notifier.ProposalCreated(c.BaseURL, *view)
 	}
 	return view, nil
 }
