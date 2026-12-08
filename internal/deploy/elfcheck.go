@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"debug/elf"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -59,18 +60,61 @@ func VerifyELF(path string) error {
 		return &ArtifactError{CodeArtifactInvalidELF, "the artifact is not a valid ELF file"}
 	}
 	defer f.Close()
-	if f.Type != elf.ET_EXEC && f.Type != elf.ET_DYN {
-		return &ArtifactError{CodeArtifactInvalidELF, fmt.Sprintf("unsupported ELF type %v (want an executable)", f.Type)}
+	if err := checkELFType(f.Type); err != nil {
+		return err
 	}
+	return checkELFMachine(f.Machine)
+}
+
+func checkELFType(t elf.Type) error {
+	if t != elf.ET_EXEC && t != elf.ET_DYN {
+		return &ArtifactError{CodeArtifactInvalidELF, fmt.Sprintf("unsupported ELF type %v (want an executable)", t)}
+	}
+	return nil
+}
+
+func checkELFMachine(m elf.Machine) error {
 	want, known := machineByGOARCH[runtime.GOARCH]
 	if !known {
 		slog.Warn("no ELF machine known for this GOARCH; skipping the architecture check", "goarch", runtime.GOARCH)
 		return nil
 	}
-	if f.Machine != want {
-		return &ArtifactError{CodeArtifactArchMismatch, fmt.Sprintf("the artifact is built for %v but this host is %s (%v)", f.Machine, runtime.GOARCH, want)}
+	if m != want {
+		return &ArtifactError{CodeArtifactArchMismatch, fmt.Sprintf("the artifact is built for %v but this host is %s (%v)", m, runtime.GOARCH, want)}
 	}
 	return nil
+}
+
+// ELFHeaderSize is how many leading bytes CheckELFHeader needs: the e_ident, e_type and
+// e_machine fields all sit in the first 20; 64 is the size of a 64-bit ELF header.
+const ELFHeaderSize = 64
+
+// CheckELFHeader is the preflight form of VerifyELF (003 I, R-I1): it judges a file by its
+// first bytes alone (magic, executable type, machine) with the same codes and rules as the
+// check a deploy runs on the downloaded file. The error is an *ArtifactError. Two stages are
+// told apart by the code: artifact_invalid_elf (not an ELF executable) and
+// artifact_arch_mismatch (an ELF for another machine).
+func CheckELFHeader(prefix []byte) error {
+	invalid := func(msg string) error { return &ArtifactError{CodeArtifactInvalidELF, msg} }
+	if len(prefix) < 20 || prefix[0] != 0x7f || prefix[1] != 'E' || prefix[2] != 'L' || prefix[3] != 'F' {
+		return invalid("the artifact is not a valid ELF file")
+	}
+	var order binary.ByteOrder
+	switch elf.Data(prefix[5]) {
+	case elf.ELFDATA2LSB:
+		order = binary.LittleEndian
+	case elf.ELFDATA2MSB:
+		order = binary.BigEndian
+	default:
+		return invalid("the artifact is not a valid ELF file")
+	}
+	if c := elf.Class(prefix[4]); c != elf.ELFCLASS32 && c != elf.ELFCLASS64 {
+		return invalid("the artifact is not a valid ELF file")
+	}
+	if err := checkELFType(elf.Type(order.Uint16(prefix[16:]))); err != nil {
+		return err
+	}
+	return checkELFMachine(elf.Machine(order.Uint16(prefix[18:])))
 }
 
 // FileSHA256 returns the lowercase hex SHA-256 of the file.
@@ -85,6 +129,15 @@ func FileSHA256(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// MaxArtifactBytes is the largest artifact a deploy downloads (the preflight reports the same limit).
+const MaxArtifactBytes = maxArtifactBytes
+
+// HasUsableSHA256Digest reports whether d is a published "sha256:<64 hex>" digest a deploy can verify against.
+func HasUsableSHA256Digest(d string) bool {
+	_, ok := parseSHA256Digest(d)
+	return ok
 }
 
 // parseSHA256Digest accepts "sha256:<64 hex>" (any case); other forms are not usable.

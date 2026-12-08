@@ -1,8 +1,10 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strconv"
@@ -35,6 +37,8 @@ type AdminAPIHandler struct {
 	// secrets redacts job logs and errorMsg (003 FR-016); nil = patterns only.
 	secrets SecretSource
 	idem    httpx.IdempotencyStore // nil: Idempotency-Key is ignored
+	// preflight answers POST /apps/{id}/deploy?dryRun=true; nil: 501.
+	preflight *ops.Preflight
 	eventPublisher
 }
 
@@ -805,8 +809,22 @@ func (h *AdminAPIHandler) ToggleAppHertz(ctx context.Context, c *app.RequestCont
 	c.JSON(consts.StatusOK, map[string]any{"status": "updated", "app": appResponse(*updated)})
 }
 
+// SetPreflight enables POST /apps/{id}/deploy?dryRun=true (003 I, FR-047).
+func (h *AdminAPIHandler) SetPreflight(p *ops.Preflight) { h.preflight = p }
+
 func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.RequestContext) {
 	if !requireAdminAPIJSONRequestHertz(c) {
+		return
+	}
+	switch string(c.Query("dryRun")) {
+	case "", "false":
+	case "true":
+		// A dry run changes nothing, so Idempotency-Key does not apply to it.
+		h.preflightDeploy(ctx, c)
+		return
+	default:
+		writeError(c, consts.StatusBadRequest, httpx.CodeValidationFailed, "Validation failed",
+			httpx.FieldError{Field: "dryRun", Code: httpx.CodeValidationFailed, Message: "dryRun must be true or false"})
 		return
 	}
 	key, ok := httpx.IdempotencyKey(c)
@@ -825,6 +843,35 @@ func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.Reque
 		return
 	}
 	h.manualDeploy(c)
+}
+
+// preflightDeploy answers whether a deploy of the tag would pass (200, ok=false when it would
+// not) and queues nothing. It is audited as deploy.preflight.
+func (h *AdminAPIHandler) preflightDeploy(ctx context.Context, c *app.RequestContext) {
+	auth.SetAuditEvent(c, auth.EventDeployPreflight)
+	if h.preflight == nil {
+		writeAdminAPIErrorHertz(c, consts.StatusNotImplemented, "Preflight is not available")
+		return
+	}
+	id := c.Param("id")
+	if _, ok := h.getAppOr404(c, id); !ok {
+		return
+	}
+	// Strict: a dry run is a new contract, so an unknown field is a mistake of the caller.
+	var body adminAPIDeployRequest
+	dec := json.NewDecoder(bytes.NewReader(c.Request.Body()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(c, consts.StatusBadRequest, httpx.CodeInvalidJSON, "Invalid JSON body")
+		return
+	}
+	res, err := h.preflight.Run(ctx, id, body.Tag)
+	if err != nil {
+		h.writeDeployError(c, err, "", "", "preflight failed", "Failed to run the preflight")
+		return
+	}
+	auth.AuditRequest(c, auth.EventDeployPreflight, "", "appId", id, "tag", body.Tag, "ok", res.OK)
+	c.JSON(consts.StatusOK, res)
 }
 
 // idempotencyScope is the credential namespace of Idempotency-Key.

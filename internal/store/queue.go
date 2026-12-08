@@ -18,6 +18,13 @@ var ErrDuplicate = errors.New("tag already pending or in progress")
 var ErrQueueFull = errors.New("deploy queue is full")
 var ErrInvalidTag = errors.New("invalid tag")
 
+// ValidateTag reports whether tag is acceptable for a job (ErrInvalidTag otherwise); the preflight
+// uses it to refuse a tag the queue would refuse.
+func ValidateTag(tag string) error { return validateTag(tag) }
+
+// MaxPending is how many pending jobs one app may have (the queue is full beyond it).
+func (q *DeployQueue) MaxPending() int { return q.maxPending }
+
 // validateTag guards the release tag before it is interpolated into the GitHub
 // download URL (https://github.com/{repo}/releases/download/{tag}/{artifact}).
 // It rejects path-traversal and URL-metacharacter sequences that could redirect

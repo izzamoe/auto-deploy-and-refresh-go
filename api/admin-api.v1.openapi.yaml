@@ -371,11 +371,16 @@ paths:
     post:
       tags: [apps]
       operationId: deployApp
-      summary: "Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a)"
+      summary: "Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a). ?dryRun=true = preflight tanpa job (003 FR-047, FR-048)."
       parameters:
         - $ref: "#/components/parameters/XAdminRequest"
         - $ref: "#/components/parameters/AdminClientId"
         - $ref: "#/components/parameters/IdempotencyKey"
+        - name: dryRun
+          in: query
+          required: false
+          description: "true = jawab apakah deploy tag ini akan lolos (200 PreflightResult, ok=false bila tidak), tanpa membuat job. Body ketat (field tak dikenal = 400). Idempotency-Key diabaikan. Butuh scope deploy dan grant app; diaudit sebagai deploy.preflight. Nilai selain true/false = 400."
+          schema: { type: boolean, default: false }
       requestBody:
         required: true
         content:
@@ -386,6 +391,11 @@ paths:
               properties:
                 tag: { type: string, minLength: 1 }
       responses:
+        "200":
+          description: "Hanya untuk dryRun=true: hasil preflight, tanpa job. Preflight yang gagal tetap 200 dengan ok=false."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PreflightResult" }
         "202":
           description: Masuk antrean
           content:
@@ -2003,6 +2013,25 @@ components:
     ProposalStatus:
       type: string
       enum: [pending, approved, rejected, expired, executed, failed]
+    PreflightCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          enum: [app_enabled, queue_capacity, unit_present, unit_managed, run_as_user_exists, release_exists, artifact_present, artifact_size, digest_present, elf_magic, elf_arch, env_drift]
+        ok: { type: boolean }
+        code: { type: string, description: "Kode gagal (mis. app_disabled, queue_full, unit_missing, app_invalid, artifact_not_found, github_auth, download_failed, artifact_too_large, artifact_empty, artifact_digest_missing, artifact_invalid_elf, artifact_arch_mismatch); hanya bila ok=false." }
+        hint: { type: string, description: "Saran; juga pada ok=true bila ada catatan (unit tulisan tangan, env drift, release tanpa digest)." }
+    PreflightResult:
+      type: object
+      required: [ok, checks]
+      properties:
+        ok: { type: boolean, description: "true bila semua check yang dikeluarkan ok." }
+        checks:
+          type: array
+          description: "Urutan tetap. Check yang bergantung pada check lain yang gagal tidak dikeluarkan."
+          items: { $ref: "#/components/schemas/PreflightCheck" }
     Proposal:
       type: object
       required: [proposalId, action, status, class, summary, diff, createdAt, expiresAt, createdBy]

@@ -320,6 +320,7 @@ func main() {
 		os.Exit(1)
 	}
 	appArgsHandler := admin.NewAppArgsHandler(appStore, appArgsStore)
+	adminAPIHandler.SetPreflight(newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient)) // 003 FR-047
 	exposed := listenExposed(serviceCfg.ListenAddr, serviceCfg.TrustedProxyCIDRs)
 	if exposed {
 		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)

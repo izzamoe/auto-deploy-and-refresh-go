@@ -67,6 +67,10 @@ const (
 // EventDeployRetry is a retry of a job (003 NC-14: no longer audited as deploy.manual).
 const EventDeployRetry = "deploy.retry"
 
+// EventDeployPreflight is a dry run of a deploy (003 I, FR-047): never audited as deploy.manual,
+// since nothing is queued.
+const EventDeployPreflight = "deploy.preflight"
+
 // SetAuditEvent names the result row the middleware writes for this request.
 func SetAuditEvent(c *app.RequestContext, event string) { c.Set(ctxAuditEvent, event) }
 

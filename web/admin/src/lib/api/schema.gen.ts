@@ -208,7 +208,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a) */
+        /** Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a). ?dryRun=true = preflight tanpa job (003 FR-047, FR-048). */
         post: operations["deployApp"];
         delete?: never;
         options?: never;
@@ -1279,6 +1279,21 @@ export interface components {
         };
         /** @enum {string} */
         ProposalStatus: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
+        PreflightCheck: {
+            /** @enum {string} */
+            name: "app_enabled" | "queue_capacity" | "unit_present" | "unit_managed" | "run_as_user_exists" | "release_exists" | "artifact_present" | "artifact_size" | "digest_present" | "elf_magic" | "elf_arch" | "env_drift";
+            ok: boolean;
+            /** @description Kode gagal (mis. app_disabled, queue_full, unit_missing, app_invalid, artifact_not_found, github_auth, download_failed, artifact_too_large, artifact_empty, artifact_digest_missing, artifact_invalid_elf, artifact_arch_mismatch); hanya bila ok=false. */
+            code?: string;
+            /** @description Saran; juga pada ok=true bila ada catatan (unit tulisan tangan, env drift, release tanpa digest). */
+            hint?: string;
+        };
+        PreflightResult: {
+            /** @description true bila semua check yang dikeluarkan ok. */
+            ok: boolean;
+            /** @description Urutan tetap. Check yang bergantung pada check lain yang gagal tidak dikeluarkan. */
+            checks: components["schemas"]["PreflightCheck"][];
+        };
         Proposal: {
             proposalId: string;
             action: components["schemas"]["ProposalAction"];
@@ -2018,7 +2033,10 @@ export interface operations {
     };
     deployApp: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true = jawab apakah deploy tag ini akan lolos (200 PreflightResult, ok=false bila tidak), tanpa membuat job. Body ketat (field tak dikenal = 400). Idempotency-Key diabaikan. Butuh scope deploy dan grant app; diaudit sebagai deploy.preflight. Nilai selain true/false = 400. */
+                dryRun?: boolean;
+            };
             header?: {
                 /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
                 "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
@@ -2040,6 +2058,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Hanya untuk dryRun=true: hasil preflight, tanpa job. Preflight yang gagal tetap 200 dengan ok=false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightResult"];
+                };
+            };
             /** @description Masuk antrean */
             202: {
                 headers: {
