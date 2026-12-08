@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app/server"
 	"github.com/cloudwego/hertz/pkg/common/ut"
+	"github.com/izzamoe/auto-deploy/internal/mcp"
 )
 
 func newTestEngine(t *testing.T) *server.Hertz {
@@ -35,6 +36,73 @@ func TestRoutesServePlainTextWithoutAuth(t *testing.T) {
 		}
 		if got := string(resp.Header.Peek("Cache-Control")); got != "public, max-age=3600" {
 			t.Errorf("%s: Cache-Control = %q", path, got)
+		}
+	}
+}
+
+// 003 Q (FR-059, T102): an agent that asks for markdown gets it with the markdown media type; every
+// other Accept keeps the plain text of v1.18.0.
+func TestAcceptMarkdownNegotiatesTheContentType(t *testing.T) {
+	engine := newTestEngine(t)
+	cases := map[string]string{
+		"":                                   contentType,
+		"*/*":                                contentType,
+		"text/plain":                         contentType,
+		"text/markdown":                      markdownContentType,
+		"text/markdown, text/plain;q=0.5":    markdownContentType,
+		"application/json, text/markdown":    markdownContentType,
+		"text/markdown;q=0":                  contentType,
+		"text/html, text/*;q=0.1":            contentType,
+		"TEXT/MARKDOWN; charset=utf-8":       markdownContentType,
+		"application/json":                   contentType,
+		"text/markdownish, application/json": contentType,
+	}
+	for accept, want := range cases {
+		for _, path := range []string{"/llms.txt", "/llms-full.txt"} {
+			var hs []ut.Header
+			if accept != "" {
+				hs = append(hs, ut.Header{Key: "Accept", Value: accept})
+			}
+			resp := ut.PerformRequest(engine.Engine, http.MethodGet, path, nil, hs...).Result()
+			if got := string(resp.Header.ContentType()); got != want {
+				t.Errorf("%s with Accept %q: Content-Type = %q, want %q", path, accept, got, want)
+			}
+			if got := string(resp.Header.Peek("Vary")); !strings.Contains(got, "Accept") {
+				t.Errorf("%s with Accept %q: Vary = %q, want Accept in it (a cache must not mix the two)", path, accept, got)
+			}
+			if len(resp.Body()) == 0 {
+				t.Errorf("%s with Accept %q: empty body", path, accept)
+			}
+		}
+	}
+}
+
+func TestAgentOperationsGuideIsServedAsMarkdown(t *testing.T) {
+	engine := newTestEngine(t)
+	resp := ut.PerformRequest(engine.Engine, http.MethodGet, "/llms/07-agent-operations.md", nil).Result()
+	if resp.StatusCode() != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode())
+	}
+	if got := string(resp.Header.ContentType()); got != markdownContentType {
+		t.Errorf("Content-Type = %q, want %q", got, markdownContentType)
+	}
+	body := string(resp.Body())
+	if !strings.HasPrefix(body, "# ") || !strings.Contains(body, "autodeploy_get_context") || !strings.Contains(body, "/mcp") {
+		t.Errorf("the guide does not look like the agent operations guide: %.200q", body)
+	}
+	if got := string(resp.Header.Peek("X-Content-Type-Options")); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", got)
+	}
+	if string(AgentOperations()) != body {
+		t.Error("AgentOperations() differs from what is served")
+	}
+}
+
+func TestFullDocumentNamesEveryMCPTool(t *testing.T) {
+	full := string(Full())
+	for _, e := range mcp.Catalog() {
+		if !strings.Contains(full, "`"+e.Name+"`") {
+			t.Errorf("llms-full.txt does not list the tool %s", e.Name)
 		}
 	}
 }

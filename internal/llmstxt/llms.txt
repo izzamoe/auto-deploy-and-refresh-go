@@ -43,6 +43,7 @@ so a second architecture would have to overwrite the same asset.
 - [Webhook reference](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/04-webhook-contract.md): `POST /webhook` with `Authorization: Bearer <app-token>` and `{"tag": "v1.2.3"}`. 202 means queued, 200 means the same tag is already in flight; both return a `jobId`. Neither means the deploy succeeded — wait on `GET /deploy/v1/jobs/{jobId}/wait` with the same token for the outcome.
 - [Failure symptoms and their causes](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/05-troubleshooting.md): Most failures are the artifact contract, not the pipeline. Map the symptom to the cause here before changing the workflow.
 - [Server configuration (operator reference)](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/06-server-configuration.md): Not needed to write a pipeline. This is for whoever runs the auto-deploy instance itself: process-level settings come from environment variables, per-application settings live in SQLite and are edited through the admin UI.
+- [Operating this server as an agent](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/07-agent-operations.md): How an AI agent operates this deploy server over MCP and the admin API with a scoped token: connect, read the context, deploy, change configuration, and ask the owner for approval of anything dangerous.
 
 ## Endpoints reachable from your pipeline
 
@@ -52,6 +53,7 @@ so a second architecture would have to overwrite the same asset.
 | GET | `/deploy/v1/jobs/:jobId/wait` | deploy token |
 | GET | `/llms-full.txt` | public |
 | GET | `/llms.txt` | public |
+| GET | `/llms/07-agent-operations.md` | public |
 | DELETE | `/mcp` | public |
 | GET | `/mcp` | public |
 | POST | `/mcp` | public |

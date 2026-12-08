@@ -182,13 +182,14 @@ var ScopeRegistry = map[string]RouteScope{
 
 // PublicRoutes need no authentication.
 var PublicRoutes = map[string]bool{
-	k("POST", v1+"/session"):   true, // login
-	k("GET", "/llms.txt"):      true,
-	k("GET", "/llms-full.txt"): true,
-	k("GET", "/admin"):         true,
-	k("HEAD", "/admin"):        true,
-	k("GET", "/admin/*path"):   true,
-	k("HEAD", "/admin/*path"):  true,
+	k("POST", v1+"/session"):                 true, // login
+	k("GET", "/llms.txt"):                    true,
+	k("GET", "/llms-full.txt"):               true,
+	k("GET", "/llms/07-agent-operations.md"): true, // 003 Q: the agent guide as markdown
+	k("GET", "/admin"):                       true,
+	k("HEAD", "/admin"):                      true,
+	k("GET", "/admin/*path"):                 true,
+	k("HEAD", "/admin/*path"):                true,
 	// 003 G: /mcp authenticates itself (a Bearer scoped token only; no session, no cookie, no
 	// legacy_full) because its refusals are JSON-RPC errors with their own challenge. GET and
 	// DELETE are answered 405.

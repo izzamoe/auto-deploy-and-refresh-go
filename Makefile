@@ -63,7 +63,8 @@ llms-check:
 	@tmp=$$(mktemp -d) && \
 	go run ./cmd/llmsgen -root . -out "$$tmp" && \
 	if ! diff -u internal/llmstxt/llms.txt "$$tmp/llms.txt" || \
-	   ! diff -u internal/llmstxt/llms-full.txt "$$tmp/llms-full.txt"; then \
+	   ! diff -u internal/llmstxt/llms-full.txt "$$tmp/llms-full.txt" || \
+	   ! diff -u internal/llmstxt/agent-operations.md "$$tmp/agent-operations.md"; then \
 		rm -rf "$$tmp"; \
 		echo "llms.txt is stale — run 'make llms' and commit the result." >&2; \
 		exit 1; \

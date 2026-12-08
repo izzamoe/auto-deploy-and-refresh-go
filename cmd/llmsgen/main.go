@@ -25,6 +25,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/izzamoe/auto-deploy/internal/mcp"
 )
 
 // VersionPlaceholder is substituted by the server at startup with the running
@@ -121,6 +123,14 @@ func main() {
 	if err := os.WriteFile(filepath.Join(*outDir, "llms-full.txt"), []byte(full), 0o644); err != nil {
 		fail(err)
 	}
+	// The agent guide is also published on its own, as markdown (FR-059).
+	for _, s := range sections {
+		if s.Slug == agentOperationsSlug {
+			if err := os.WriteFile(filepath.Join(*outDir, "agent-operations.md"), []byte(renderSectionMarkdown(s)), 0o644); err != nil {
+				fail(err)
+			}
+		}
+	}
 
 	fmt.Fprintf(os.Stderr, "llmsgen: wrote llms.txt (%d sections) and llms-full.txt (%d routes) to %s\n",
 		len(sections), len(routes), *outDir)
@@ -184,7 +194,48 @@ func parseSection(name, raw string) (section, error) {
 		return s, fmt.Errorf("missing a `> summary` line")
 	}
 	s.Body = strings.TrimSpace(strings.Join(body, "\n"))
+	// 003 Q (FR-059): a section places the MCP tool table, taken from the registry itself.
+	s.Body = strings.ReplaceAll(s.Body, mcpToolsPlaceholder, strings.TrimSpace(renderMCPTools()))
 	return s, nil
+}
+
+// mcpToolsPlaceholder is replaced in a curated section by the table of the MCP tools.
+const mcpToolsPlaceholder = "{{MCP_TOOLS}}"
+
+// agentOperationsSlug is the section that is also published on its own (internal/llmstxt serves
+// it as /llms/07-agent-operations.md).
+const agentOperationsSlug = "07-agent-operations.md"
+
+// renderMCPTools is the table of the tools the server offers over /mcp, from the registry.
+func renderMCPTools() string {
+	var b bytes.Buffer
+	b.WriteString("| Tool | Needs scope | Kind | What it does |\n")
+	b.WriteString("| --- | --- | --- | --- |\n")
+	for _, e := range mcp.Catalog() {
+		b.WriteString(toolRow(e))
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+func toolRow(e mcp.CatalogEntry) string {
+	scopes := "any scoped token"
+	if len(e.Scopes) > 0 {
+		scopes = "`" + strings.Join(e.Scopes, "` or `") + "`"
+	}
+	kind := "changes state"
+	switch {
+	case e.ReadOnly:
+		kind = "read"
+	case e.Destructive:
+		kind = "destructive"
+	}
+	return fmt.Sprintf("| `%s` | %s | %s | %s |", e.Name, scopes, kind, cell(e.Description))
+}
+
+// cell makes text safe inside one table cell: one line, no bare pipe.
+func cell(s string) string {
+	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), "|", `\|`)
 }
 
 // scanRoutes walks the Go sources and reconstructs the served route table from
@@ -381,6 +432,11 @@ func renderFull(sections []section, routes []route) string {
 	b.WriteString(renderRouteTable(routes))
 
 	return b.String()
+}
+
+// renderSectionMarkdown is one curated section as a standalone markdown document.
+func renderSectionMarkdown(s section) string {
+	return fmt.Sprintf("# %s\n\n> %s\n\nVersion: %s\n\n%s\n", s.Title, s.Summary, VersionPlaceholder, s.Body)
 }
 
 // externalRoutes keeps only endpoints a caller outside the admin UI can use.
