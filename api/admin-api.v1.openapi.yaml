@@ -461,6 +461,52 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
+  /admin/api/v1/apps/{appId}/config/apply:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+    post:
+      tags: [apps]
+      operationId: applyAppConfig
+      summary: "BARU 003: terapkan env + argumen secara atomik sebagai satu job trigger=config (scope config:write; FR-049). Berurutan dengan deploy pada app yang sama; unit file ditulis ulang dan layanan di-restart (kecuali restart=false), dengan rollback otomatis ke konfigurasi sebelumnya bila gagal health. Token scoped yang menyentuh var secret -> 403 approval_required. ?dryRun=true -> diff tanpa job; tanpa perubahan juga 200 tanpa job."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: dryRun
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigApplyRequest" }
+      responses:
+        "200":
+          description: "dryRun=true atau tidak ada perubahan: diff, tanpa job"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigChangeResult" }
+        "202":
+          description: Masuk antrean
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigApplyAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "unit_unmanaged: unit file yang bukan buatan alat ini sudah ada; atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/QueueFull" }
   /admin/api/v1/apps/{appId}/cancel:
     parameters:
       - $ref: "#/components/parameters/AppId"
@@ -2065,6 +2111,31 @@ components:
         tag: { type: string, description: "Tag tujuan rollback." }
         jobId: { type: string }
         source: { type: string, enum: [cache, download], description: "cache = dari cache rilis lokal (tanpa jaringan); download = diunduh ulang dan dicocokkan dengan sha256 yang tercatat." }
+        statusUrl: { type: string }
+        waitUrl: { type: string }
+    ConfigApplyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        envSet:
+          type: object
+          additionalProperties: { type: string }
+          propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        envUnset:
+          type: array
+          items: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        args:
+          type: array
+          items: { type: string }
+          description: "Daftar argumen lengkap (mengganti); tidak ada = tidak diubah."
+        restart: { type: boolean, default: true, description: "false = tulis konfigurasi tanpa restart layanan (tag config-<n>-norestart)." }
+    ConfigApplyAccepted:
+      type: object
+      required: [status, tag, jobId]
+      properties:
+        status: { type: string, enum: [queued] }
+        tag: { type: string, description: "config-<versi>[-norestart]" }
+        jobId: { type: string }
         statusUrl: { type: string }
         waitUrl: { type: string }
     PreflightCheck:

@@ -43,9 +43,11 @@ type EnvDiffEntry struct {
 // ConfigChange is the result of Patch: the env vars changed; the unit must be applied and
 // the service restarted for the app to see them.
 type ConfigChange struct {
-	Diff              []EnvDiffEntry `json:"diff"`
-	RequiresUnitApply bool           `json:"requiresUnitApply"`
-	RequiresRestart   bool           `json:"requiresRestart"`
+	Diff []EnvDiffEntry `json:"diff"`
+	// ArgsChanged is set by the config apply when the argument list changes too.
+	ArgsChanged       bool `json:"argsChanged,omitempty"`
+	RequiresUnitApply bool `json:"requiresUnitApply"`
+	RequiresRestart   bool `json:"requiresRestart"`
 }
 
 // Env reads and changes the environment variables of an app.

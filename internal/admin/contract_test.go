@@ -22,6 +22,7 @@ import (
 	"github.com/getkin/kin-openapi/routers/legacy"
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/cancel"
+	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/github"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
 	"github.com/izzamoe/auto-deploy/internal/ops"
@@ -192,6 +193,20 @@ func newContractEnv(t *testing.T, cov *contractCoverage) *contractEnv {
 	RegisterJobRoutesHertz(h, NewJobsHandler(apps, queue, waiter), mw)
 	adminAPI := NewAdminAPIHandler(apps, queue, progress.NewProgressTracker(), cancel.NewCancelService(queue))
 	adminAPI.SetRollback(ops.NewRollback(ops.RollbackConfig{Apps: apps, Queue: queue})) // 003 T081: rollbackApp
+	cfgFlags, err := store.NewEnvFlagsStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgVersions, err := store.NewConfigVersionStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgEnv := ops.NewEnv(apps, envStore)
+	cfgEnv.SetFlags(cfgFlags)
+	adminAPI.SetConfigApply(ops.NewConfigApply(ops.ConfigApplyConfig{ // 003 T083: applyAppConfig
+		Apps: apps, Env: cfgEnv, EnvStore: envStore, Flags: cfgFlags, Args: argsStore, Versions: cfgVersions, Queue: queue,
+		Inspect: func(store.App) deploy.UnitInspection { return deploy.UnitInspection{} },
+	}))
 	RegisterAdminAPIRoutesHertz(h, adminAPI, mw)
 
 	return &contractEnv{

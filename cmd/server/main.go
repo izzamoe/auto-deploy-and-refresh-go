@@ -210,12 +210,17 @@ func main() {
 		Store:     releaseCacheStore,
 		Installed: q.InstalledTag,
 	})
+	var configApply *ops.ConfigApply // 003 K (FR-049): built below, once the env stores exist
 	coord, githubConfigHandler := startDeployPipeline(ctx, deployWiring{
 		Apps: appStore, Queue: q, Tracker: tracker,
 		Runner: func(app *store.App, jobID, tag string) (store.DownloadSummary, error) {
 			// 003 FR-067: the trigger decides whether a missing asset is waited for.
 			runCtx := ctx
 			if job, err := q.GetJob(jobID); err == nil && job != nil {
+				if job.Trigger == "config" && configApply != nil {
+					// 003 FR-049: an atomic env/args apply: no download, no new binary.
+					return configApply.Run(ctx, app, jobID, tag, tracker)
+				}
 				runCtx = deploy.WithTrigger(ctx, job.Trigger)
 				if job.Trigger == "rollback" {
 					// 003 FR-044/FR-045: from the cache when it still matches, else downloaded and
@@ -344,7 +349,19 @@ func main() {
 	}
 	appArgsHandler := admin.NewAppArgsHandler(appStore, appArgsStore)
 	adminAPIHandler.SetRollback(ops.NewRollback(ops.RollbackConfig{Apps: appStore, Queue: q, Cache: releaseCache})) // 003 FR-044
-	adminAPIHandler.SetPreflight(newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient))      // 003 FR-047
+	configVersions, err := store.NewConfigVersionStore(db)
+	if err != nil {
+		slog.Error("config version store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	configEnvOps := ops.NewEnv(appStore, appEnvStore)
+	configEnvOps.SetFlags(envFlags)
+	configApply = ops.NewConfigApply(ops.ConfigApplyConfig{
+		Apps: appStore, Env: configEnvOps, EnvStore: appEnvStore, Flags: envFlags, Args: appArgsStore, Versions: configVersions, Queue: q,
+	})
+	adminAPIHandler.SetConfigApply(configApply)                                                                // 003 FR-049
+	adminAPIHandler.SetPreflight(newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient)) // 003 FR-047
 	exposed := listenExposed(serviceCfg.ListenAddr, serviceCfg.TrustedProxyCIDRs)
 	if exposed {
 		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)

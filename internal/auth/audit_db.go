@@ -75,6 +75,9 @@ const EventDeployPreflight = "deploy.preflight"
 // automatic rollback of a failed deploy; the two are different facts.
 const EventRollbackRequested = "deploy.rollback_requested"
 
+// EventConfigApplyRequested is an atomic apply of env/args queued by a caller (003 K, FR-049).
+const EventConfigApplyRequested = "config.apply_requested"
+
 // SetAuditEvent names the result row the middleware writes for this request.
 func SetAuditEvent(c *app.RequestContext, event string) { c.Set(ctxAuditEvent, event) }
 
@@ -355,6 +358,8 @@ func routeEvent(method, template string) string {
 		return EventDeployManual
 	case "POST /apps/:id/rollback":
 		return EventRollbackRequested
+	case "POST /apps/:id/config/apply":
+		return EventConfigApplyRequested
 	case "POST /history/:id/retry":
 		return EventDeployRetry
 	case "POST /jobs/:job_id/cancel", "POST /apps/:app_id/cancel":

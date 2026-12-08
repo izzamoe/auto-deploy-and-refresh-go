@@ -21,6 +21,9 @@ const (
 	ProgressStageRestarting  = "restarting"
 	ProgressStageHealthcheck = "healthcheck"
 	ProgressStageRollback    = "rollback"
+	// ProgressStageConfigApply is the phase of a job with trigger config (003 K): the env file
+	// and the unit are being written.
+	ProgressStageConfigApply = "config_apply"
 	ProgressStageSucceeded   = "succeeded"
 	ProgressStageFailed      = "failed"
 
@@ -40,6 +43,7 @@ var (
 		ProgressStageRestarting:  {},
 		ProgressStageHealthcheck: {},
 		ProgressStageRollback:    {},
+		ProgressStageConfigApply: {},
 		ProgressStageSucceeded:   {},
 		ProgressStageFailed:      {},
 	}

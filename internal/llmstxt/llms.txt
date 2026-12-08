@@ -52,6 +52,9 @@ so a second architecture would have to overwrite the same asset.
 | GET | `/deploy/v1/jobs/:jobId/wait` | deploy token |
 | GET | `/llms-full.txt` | public |
 | GET | `/llms.txt` | public |
+| DELETE | `/mcp` | public |
+| GET | `/mcp` | public |
+| POST | `/mcp` | public |
 | POST | `/webhook` | bearer token |
 
 Everything under `/admin` requires an admin session cookie and is not usable from CI.

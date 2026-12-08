@@ -235,6 +235,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/apps/{appId}/config/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003: terapkan env + argumen secara atomik sebagai satu job trigger=config (scope config:write; FR-049). Berurutan dengan deploy pada app yang sama; unit file ditulis ulang dan layanan di-restart (kecuali restart=false), dengan rollback otomatis ke konfigurasi sebelumnya bila gagal health. Token scoped yang menyentuh var secret -> 403 approval_required. ?dryRun=true -> diff tanpa job; tanpa perubahan juga 200 tanpa job. */
+        post: operations["applyAppConfig"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/apps/{appId}/cancel": {
         parameters: {
             query?: never;
@@ -1318,6 +1337,28 @@ export interface components {
             statusUrl?: string;
             waitUrl?: string;
         };
+        ConfigApplyRequest: {
+            envSet?: {
+                [key: string]: string;
+            };
+            envUnset?: string[];
+            /** @description Daftar argumen lengkap (mengganti); tidak ada = tidak diubah. */
+            args?: string[];
+            /**
+             * @description false = tulis konfigurasi tanpa restart layanan (tag config-<n>-norestart).
+             * @default true
+             */
+            restart: boolean;
+        };
+        ConfigApplyAccepted: {
+            /** @enum {string} */
+            status: "queued";
+            /** @description config-<versi>[-norestart] */
+            tag: string;
+            jobId: string;
+            statusUrl?: string;
+            waitUrl?: string;
+        };
         PreflightCheck: {
             /** @enum {string} */
             name: "app_enabled" | "queue_capacity" | "unit_present" | "unit_managed" | "run_as_user_exists" | "release_exists" | "artifact_present" | "artifact_size" | "digest_present" | "elf_magic" | "elf_arch" | "env_drift";
@@ -2186,6 +2227,73 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             /** @description duplicate: rollback ke tag ini sudah antre/berjalan (activeJobId); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["QueueFull"];
+        };
+    };
+    applyAppConfig: {
+        parameters: {
+            query?: {
+                dryRun?: boolean;
+            };
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description dryRun=true atau tidak ada perubahan: diff, tanpa job */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigChangeResult"];
+                };
+            };
+            /** @description Masuk antrean */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplyAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description unit_unmanaged: unit file yang bukan buatan alat ini sudah ada; atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses */
             409: {
                 headers: {
                     [name: string]: unknown;

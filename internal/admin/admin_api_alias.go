@@ -27,6 +27,7 @@ var noLegacyAliasRoutes = map[string]bool{
 	"GET /jobs/:job_id/wait":          true, // 003 FR-026
 	"GET /apps/:id/context":           true, // 003 FR-038
 	"POST /apps/:id/rollback":         true, // 003 FR-044
+	"POST /apps/:id/config/apply":     true, // 003 FR-049
 }
 
 // RegisterLegacyAPIAliases keeps the pre-v1 paths (/admin/api/*) working for ONE

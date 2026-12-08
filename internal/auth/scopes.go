@@ -128,6 +128,7 @@ var ScopeRegistry = map[string]RouteScope{
 	// (mcp-tools.md autodeploy_service); stop is a dangerous action (service.stop).
 	k("PUT", v1+"/apps/:id/env"):              {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id", BodyDependent: true},
 	k("PATCH", v1+"/apps/:id/env"):            {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id", BodyDependent: true},
+	k("POST", v1+"/apps/:id/config/apply"):    {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id", BodyDependent: true}, // FR-049: secret names in the body go through approval
 	k("PUT", v1+"/apps/:id/args"):             {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id"},
 	k("POST", v1+"/apps/:id/toggle"):          {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id"},
 	k("POST", v1+"/apps/:id/service/:action"): {Scope: ScopeConfigWrite, AppFrom: AppFromPath, Param: "id", DangerousParam: "action=stop", ProposalAction: "service.stop"},

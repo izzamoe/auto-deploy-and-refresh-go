@@ -86,6 +86,7 @@ POST /admin/api/v1/account/sessions/revoke-all
 POST /admin/api/v1/account/username
 POST /admin/api/v1/apps
 POST /admin/api/v1/apps/:app_id/cancel
+POST /admin/api/v1/apps/:id/config/apply
 POST /admin/api/v1/apps/:id/deploy
 POST /admin/api/v1/apps/:id/env/:name/reveal
 POST /admin/api/v1/apps/:id/rollback

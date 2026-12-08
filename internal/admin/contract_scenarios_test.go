@@ -182,13 +182,30 @@ func TestContract(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		rb := func(target string) map[string]string { return map[string]string{"target": target, "reason": "the new release crashes"} }
+		rb := func(target string) map[string]string {
+			return map[string]string{"target": target, "reason": "the new release crashes"}
+		}
 		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("previous"), status: 202})
 		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("v1.0.0"), status: 409}) // already queued
 		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("v9.9.9"), status: 400, invalid: true})
 		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: map[string]string{"target": "previous"}, status: 400, invalid: true})
 		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/nope/rollback", body: rb("previous"), status: 404})
 		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("previous"), noCookie: true, status: 401})
+	})
+
+	// 003 T083 (applyAppConfig): dry run (200 diff), queued (202), strict body (400), 404, 401.
+	t.Run("config-apply", func(t *testing.T) {
+		_, body := e.do(contractCall{op: "createApp", method: "POST", path: "/admin/api/v1/apps", status: 201, body: map[string]any{
+			"name": "cfg-app", "binaryPath": "/opt/cfg/app", "serviceName": "cfg.service",
+			"githubRepo": "owner/cfg", "artifactName": "cfg-linux", "webhookSecret": strings.Repeat("c", 32),
+		}})
+		cfgID := jsonField(t, body, "app", "id")
+		path := "/admin/api/v1/apps/" + cfgID + "/config/apply"
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path + "?dryRun=true", body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, status: 200})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path, body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, status: 202})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path, body: map[string]any{"shell": "x"}, status: 400, invalid: true})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: "/admin/api/v1/apps/nope/config/apply", body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, status: 404})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path, body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, noCookie: true, status: 401})
 	})
 
 	t.Run("releases", func(t *testing.T) {
