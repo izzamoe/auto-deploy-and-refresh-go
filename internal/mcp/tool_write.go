@@ -139,6 +139,7 @@ func (s *Services) rollbackTo(ctx context.Context, p auth.Principal, args json.R
 	if s.Rollback == nil {
 		return toolError("not_implemented", "Rollback is not available on this server", "", false), nil, nil
 	}
+	in.Reason = s.redact(a.ID, in.Reason) // free text an agent may have pasted from a log
 	r := row{event: auth.EventRollbackRequested, appID: a.ID, params: map[string]any{"reason": in.Reason}}
 	return s.idempotent(p, "rollback_to", in.IdempotencyKey, args, r, func() (CallResult, *row, error) {
 		res, err := s.Rollback.Run(ctx, a.ID, in.Target, in.Reason)
@@ -366,6 +367,7 @@ func (s *Services) propose(_ context.Context, p auth.Principal, args json.RawMes
 		}
 		appID, r.appID = a.ID, a.ID
 	}
+	in.Reason = s.redact(appID, in.Reason) // free text an agent may have pasted from a log
 	v, err := s.Proposals.Create(s.callerOf(p), ops.ProposeRequest{Action: in.Action, AppID: appID, Params: in.Params, Reason: in.Reason})
 	if err != nil {
 		return mapOpsError(err), r, nil

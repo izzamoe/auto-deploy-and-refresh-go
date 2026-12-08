@@ -306,15 +306,22 @@ func (s *Services) getLogs(_ context.Context, p auth.Principal, args json.RawMes
 		}
 	}
 
+	// The redactor of an app reads its env and compiles its patterns on every call, so the text is
+	// redacted once, not once per line. Redaction replaces text in place; when a replacement spans
+	// lines (a key block) the count of lines can differ and the number of redactions is then 1.
 	all := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	cleanAll := strings.Split(strings.TrimRight(s.redact(a.ID, text), "\n"), "\n")
 	if text == "" {
-		all = nil
+		all, cleanAll = nil, nil
 	}
 	redactions := 0
+	if len(all) != len(cleanAll) {
+		redactions = 1
+	}
 	kept := make([]string, 0, len(all))
-	for _, line := range all {
-		clean := s.redact(a.ID, line)
-		if clean != line {
+	for i, line := range cleanAll {
+		clean := line
+		if len(all) == len(cleanAll) && clean != all[i] {
 			redactions++
 		}
 		if in.Grep != "" && !strings.Contains(clean, in.Grep) {
