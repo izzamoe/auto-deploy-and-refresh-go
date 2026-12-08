@@ -169,6 +169,23 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/changelog:
+    get:
+      tags: [changelog]
+      operationId: getChangelog
+      summary: "BARU (addendum 003-C, FR-C02): catatan rilis yang tertanam di biner (docs/changelog.md), versi terbaru dulu, per halaman; sesi atau token scope apps:read. Kursor = indeks halaman berikutnya."
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChangelogPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/api/v1/tokens:
     get:
       tags: [tokens]
@@ -1753,6 +1770,33 @@ components:
         entries:
           type: array
           items: { $ref: "#/components/schemas/AuditEntry" }
+        nextCursor: { type: [string, "null"] }
+    ChangelogSection:
+      type: object
+      required: [type, items]
+      properties:
+        type: { type: string, enum: [Added, Changed, Fixed, Security] }
+        items:
+          type: array
+          description: "Teks biasa; klien menampilkannya sebagai teks, bukan HTML"
+          items: { type: string }
+    ChangelogEntry:
+      type: object
+      required: [version, date, current, sections]
+      properties:
+        version: { type: string, pattern: "^v[0-9]+\\.[0-9]+\\.[0-9]+$" }
+        date: { type: [string, "null"], format: date, description: "null untuk versi yang belum dirilis (TBD)" }
+        current: { type: boolean, description: "true bila biner yang berjalan adalah versi ini (cap build tanpa akhiran git-describe)" }
+        sections:
+          type: array
+          items: { $ref: "#/components/schemas/ChangelogSection" }
+    ChangelogPage:
+      type: object
+      required: [entries, nextCursor]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/ChangelogEntry" }
         nextCursor: { type: [string, "null"] }
     EnvVarView:
       type: object

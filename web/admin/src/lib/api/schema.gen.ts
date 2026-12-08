@@ -107,6 +107,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/changelog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** BARU (addendum 003-C, FR-C02): catatan rilis yang tertanam di biner (docs/changelog.md), versi terbaru dulu, per halaman; sesi atau token scope apps:read. Kursor = indeks halaman berikutnya. */
+        get: operations["getChangelog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -1006,6 +1023,27 @@ export interface components {
         AuditPage: {
             entries: components["schemas"]["AuditEntry"][];
             nextCursor?: string | null;
+        };
+        ChangelogSection: {
+            /** @enum {string} */
+            type: "Added" | "Changed" | "Fixed" | "Security";
+            /** @description Teks biasa; klien menampilkannya sebagai teks, bukan HTML */
+            items: string[];
+        };
+        ChangelogEntry: {
+            version: string;
+            /**
+             * Format: date
+             * @description null untuk versi yang belum dirilis (TBD)
+             */
+            date: string | null;
+            /** @description true bila biner yang berjalan adalah versi ini (cap build tanpa akhiran git-describe) */
+            current: boolean;
+            sections: components["schemas"]["ChangelogSection"][];
+        };
+        ChangelogPage: {
+            entries: components["schemas"]["ChangelogEntry"][];
+            nextCursor: string | null;
         };
         EnvVarView: {
             name: string;
@@ -2066,6 +2104,32 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getChangelog: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangelogPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listApiTokens: {

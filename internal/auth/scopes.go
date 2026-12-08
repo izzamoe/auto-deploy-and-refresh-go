@@ -109,6 +109,7 @@ var ScopeRegistry = map[string]RouteScope{
 	k("GET", v1+"/context"):                       {Scope: ScopeAny},                                            // FR-038: any valid credential orients itself
 	k("GET", v1+"/jobs/:job_id"):                  {Scope: ScopeAppsRead, AppFrom: AppFromJob, Param: "job_id"}, // FR-024
 	k("GET", v1+"/jobs/:job_id/wait"):             {Scope: ScopeAppsRead, AppFrom: AppFromJob, Param: "job_id"}, // FR-026
+	k("GET", v1+"/changelog"):                     {Scope: ScopeAppsRead},                                       // addendum 003-C FR-C02: the build's release notes
 	// Event socket: protocol 3 only for scoped tokens, filtered per app (R-C4, R-C5).
 	k("GET", "/admin/events/v1/ws"): {Scope: ScopeAppsRead},
 

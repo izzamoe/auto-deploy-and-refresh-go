@@ -40,6 +40,7 @@ GET /admin/api/v1/apps/:id/releases
 GET /admin/api/v1/apps/:id/service-unit/preview
 GET /admin/api/v1/apps/:id/service/status
 GET /admin/api/v1/audit
+GET /admin/api/v1/changelog
 GET /admin/api/v1/context
 GET /admin/api/v1/github
 GET /admin/api/v1/history

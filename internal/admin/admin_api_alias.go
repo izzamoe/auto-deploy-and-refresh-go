@@ -15,7 +15,7 @@ const (
 
 // noLegacyAlias lists endpoints that are new in v1: they never existed under the
 // pre-v1 prefix, so there is nothing to keep working.
-var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions", "/audit", "/context", "/proposals", "/feedback", "/manifests", "/outgoing-webhooks"}
+var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions", "/audit", "/context", "/proposals", "/feedback", "/manifests", "/outgoing-webhooks", "/changelog"}
 
 // noLegacyAliasRoutes lists single routes ("METHOD /rest") added by 003 on a path that
 // does have a pre-v1 alias for its older methods (PATCH next to GET/PUT env): only the

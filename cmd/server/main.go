@@ -21,6 +21,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/admission"
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/cancel"
+	"github.com/izzamoe/auto-deploy/internal/changelog"
 	"github.com/izzamoe/auto-deploy/internal/config"
 	"github.com/izzamoe/auto-deploy/internal/coordinator"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
@@ -482,7 +483,15 @@ func main() {
 	// publicPage lets the static admin shell load without a session (Q-17: it holds no
 	// data; every data endpoint and the event socket sit behind authMW).
 	publicPage := func(ctx context.Context, c *app.RequestContext) { c.Next(ctx) }
+	// The release notes are embedded; a file that does not parse is a build error that
+	// `make changelog-check` and the tests catch, so refusing to start is the last guard.
+	changelogEntries, err := changelog.Embedded()
+	if err != nil {
+		slog.Error("embedded docs/changelog.md is invalid; refusing to start", "err", err)
+		os.Exit(1)
+	}
 	RegisterAll(h, Deps{
+		Changelog:   admin.NewChangelogHandler(changelogEntries, llmstxt.Version),
 		AuthMW:      authMW,
 		PublicPage:  publicPage,
 		ClientIPs:   clientIPs,
