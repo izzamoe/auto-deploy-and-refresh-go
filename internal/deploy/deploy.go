@@ -600,8 +600,17 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 			"job_id", jobID, "app", app.ID, "service", app.ServiceName)
 		tracker.Warn(app.ID, warnCrashloopCheckSkipped)
 	}
-	unhealthy, abort := runHealthCheck(app.ServiceName, app.HealthURL, baseline, haveBaseline, func() error {
-		return checkpointRollbackInstalled(control, jobID, cancel.DeployPhaseHealthcheck, app, backupPath, backupCreated)
+	unhealthy, abort := runHealthGate(healthGate{
+		serviceName: app.ServiceName, healthURL: app.HealthURL, baseline: baseline, haveBaseline: haveBaseline,
+		startup: healthStartupOf(app.StartupTimeoutSec),
+		soak:    time.Duration(max(app.SoakSec, 0)) * time.Second,
+		checkpoint: func() error {
+			return checkpointRollbackInstalled(control, jobID, cancel.DeployPhaseHealthcheck, app, backupPath, backupCreated)
+		},
+		soakCheckpoint: func() error {
+			return checkpointRollbackInstalled(control, jobID, cancel.DeployPhaseSoak, app, backupPath, backupCreated)
+		},
+		enterSoak: func() { tracker.SetPhase(app.ID, progress.ProgressStageSoak) },
 	})
 	if abort != nil {
 		if errors.Is(abort, errDeployCanceled) {

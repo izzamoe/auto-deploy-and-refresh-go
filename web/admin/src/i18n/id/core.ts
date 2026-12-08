@@ -92,6 +92,8 @@ export const idCore = {
   "phase.installing": "Memasang binary baru",
   "phase.restarting": "Memulai ulang service",
   "phase.healthcheck": "Memeriksa kesehatan service",
+  "phase.soak": "Memantau service setelah restart",
+  "phase.config_apply": "Menerapkan konfigurasi",
   "phase.rollback": "Mengembalikan binary sebelumnya",
   "notification.eventsStale": "Halaman admin ini versi lama. Muat ulang halaman.",
   "error.session_expired": "Sesi berakhir. Silakan masuk lagi.",

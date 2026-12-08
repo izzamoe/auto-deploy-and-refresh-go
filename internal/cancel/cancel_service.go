@@ -31,6 +31,7 @@ const (
 	DeployPhaseInstalling         DeployPhase = "installing"
 	DeployPhaseRestarting         DeployPhase = "restarting"
 	DeployPhaseHealthcheck        DeployPhase = "healthcheck"
+	DeployPhaseSoak               DeployPhase = "soak"
 	DeployPhaseRollback           DeployPhase = "rollback"
 	DeployPhaseRollbackComplete   DeployPhase = "rollback_complete"
 	DeployPhaseRollbackFailed     DeployPhase = "rollback_failed"
@@ -493,7 +494,7 @@ func cancelDecisionForStatus(jobID, status string, phase DeployPhase) CancelChec
 		decision.Action = CancelActionRestoreBackup
 		decision.RequiresRollback = true
 		decision.Message = "restore backup before canceling"
-	case DeployPhaseInstalling, DeployPhaseRestarting, DeployPhaseHealthcheck, DeployPhaseRollback:
+	case DeployPhaseInstalling, DeployPhaseRestarting, DeployPhaseHealthcheck, DeployPhaseSoak, DeployPhaseRollback:
 		decision.Action = CancelActionRollbackCleanup
 		decision.RequiresRollback = true
 		decision.RequiresCleanup = true

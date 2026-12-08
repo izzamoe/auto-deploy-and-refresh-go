@@ -93,6 +93,8 @@ export const enCore: Record<keyof typeof idCore, string> = {
   "phase.installing": "Installing the new binary",
   "phase.restarting": "Restarting the service",
   "phase.healthcheck": "Checking service health",
+  "phase.soak": "Watching the service after the restart",
+  "phase.config_apply": "Applying the configuration",
   "phase.rollback": "Rolling back to the previous binary",
   "notification.eventsStale": "This admin page is out of date. Reload the page.",
   "error.session_expired": "Your session ended. Please sign in again.",
