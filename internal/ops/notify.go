@@ -131,14 +131,69 @@ func crashloopMessage(c CrashloopNotice) string {
 		name, oneLine(c.Service, maxNotifyNameRunes), c.Restarts, c.Total)
 }
 
+// DeployNotice is the outcome of one deploy job (003 P, FR-058).
+type DeployNotice struct {
+	AppName     string
+	Tag         string
+	JobID       string
+	Succeeded   bool
+	FailureCode string // the stable code of a failed deploy ("" when none is known)
+	RolledBack  bool
+	Error       string // already redacted by the caller; it is cut here
+}
+
+const (
+	historyPath       = "/admin/history/"
+	maxNotifyError    = 300
+	maxNotifyJobIDLen = 60
+)
+
+// DeployOutcomeMessage is the one-line text that tells the owner how a deploy ended: the app, the
+// tag, the job id, the failure code and a link to the job in the dashboard. baseURL is optional;
+// only a plain http(s) origin is used, anything else gives the path alone. The caller redacts the
+// whole text (a secret in the error) before it is sent.
+func DeployOutcomeMessage(baseURL string, n DeployNotice) string {
+	name := oneLine(n.AppName, maxNotifyNameRunes)
+	tag := oneLine(n.Tag, maxNotifyNameRunes)
+	job := oneLine(n.JobID, maxNotifyJobIDLen)
+	link := originOf(baseURL) + historyPath + "?job=" + url.QueryEscape(n.JobID)
+	var b strings.Builder
+	switch {
+	case n.Succeeded:
+		fmt.Fprintf(&b, "✅ %s: deploy of %s succeeded (job %s).", name, tag, job)
+	case n.FailureCode == "rollback_unhealthy":
+		// the previous binary is dead as well, so nothing is serving: say so first (FR-046)
+		fmt.Fprintf(&b, "🚨 %s: deploy of %s failed and the rolled-back binary is also unhealthy (%s, job %s); the service needs your attention now", name, tag, n.FailureCode, job)
+		if e := oneLine(n.Error, maxNotifyError); e != "" {
+			fmt.Fprintf(&b, ": %s", e)
+		}
+	default:
+		if n.FailureCode != "" {
+			fmt.Fprintf(&b, "❌ %s: deploy of %s failed (%s, job %s)", name, tag, n.FailureCode, job)
+		} else {
+			fmt.Fprintf(&b, "❌ %s: deploy of %s failed (job %s)", name, tag, job)
+		}
+		if e := oneLine(n.Error, maxNotifyError); e != "" {
+			fmt.Fprintf(&b, ": %s", e)
+		}
+	}
+	fmt.Fprintf(&b, " Details: %s", link)
+	return b.String()
+}
+
 // approvalsLink is the Approvals page of the proposal. Only an http(s) origin is used; any
 // other value (or none) gives the path alone.
 func approvalsLink(baseURL, id string) string {
-	base := ""
-	if u, err := url.Parse(strings.TrimRight(baseURL, "/")); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Path == "" && u.User == nil {
-		base = u.Scheme + "://" + u.Host
+	return originOf(baseURL) + approvalsPath + "?id=" + url.QueryEscape(id)
+}
+
+// originOf is scheme://host of a plain http(s) origin (no user info, path or query), else "".
+func originOf(baseURL string) string {
+	u, err := url.Parse(strings.TrimRight(baseURL, "/"))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Path != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ""
 	}
-	return base + approvalsPath + "?id=" + url.QueryEscape(id)
+	return u.Scheme + "://" + u.Host
 }
 
 // oneLine collapses whitespace and control characters and cuts the text to max runes.

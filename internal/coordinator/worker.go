@@ -13,6 +13,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/cancel"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/redact"
 	"github.com/izzamoe/auto-deploy/internal/store"
@@ -60,9 +61,11 @@ type Coordinator struct {
 	logCapturer func(serviceName string, since time.Time) string
 	// releaseCache keeps the binary of a succeeded deploy for an offline rollback (003 FR-045).
 	releaseCache ReleaseCache
-	events       cancel.EventSink
-	wg           sync.WaitGroup
-	wake         chan struct{} // buffered(1): "look at the queue now" (FR-048)
+	// publicURL is the origin the deploy notification links to ("" = the path alone; FR-058).
+	publicURL string
+	events    cancel.EventSink
+	wg        sync.WaitGroup
+	wake      chan struct{} // buffered(1): "look at the queue now" (FR-048)
 
 	mu         sync.Mutex
 	activeApps map[string]bool
@@ -397,17 +400,30 @@ func (c *Coordinator) runDeploy(app store.App, jobID, tag string) {
 	if success {
 		c.cacheRelease(app, tag, summary.SHA256)
 		slog.Info("coordinator: deploy succeeded", "app", app.ID, "tag", tag)
-		c.notify(fmt.Sprintf("✅ %s: deploy of %s succeeded", app.Name, tag))
 	} else {
 		slog.Error("coordinator: deploy failed", "app", app.ID, "tag", tag, "err", err)
-		if failureCode == deploy.FailRollbackUnhealthy {
-			// 003 FR-046: the previous binary is dead as well, so nothing is serving: say so first.
-			c.notify(fmt.Sprintf("🚨 %s: deploy of %s failed and the rolled-back binary is also unhealthy (%s); the service needs your attention now: %s",
-				app.Name, tag, deploy.FailRollbackUnhealthy, c.redact(app.ID, errMsg)))
-		} else {
-			c.notify(fmt.Sprintf("❌ %s: deploy of %s failed: %s", app.Name, tag, c.redact(app.ID, errMsg)))
-		}
 	}
+	c.notifyOutcome(app, jobID, tag, success, failureCode, rolledBack, errMsg)
+}
+
+// SetPublicURL sets the origin the deploy notification links to (the job in the dashboard). Only a
+// plain http(s) origin is used; with none the link is the path alone. Safe to call before Start.
+func (c *Coordinator) SetPublicURL(u string) {
+	c.mu.Lock()
+	c.publicURL = u
+	c.mu.Unlock()
+}
+
+// notifyOutcome tells the owner how the deploy ended (003 P, FR-058): the job id, the failure code
+// and a link to the job. The error and then the whole text go through the redactor of the app, so
+// no secret value leaves in the message, the link included.
+func (c *Coordinator) notifyOutcome(app store.App, jobID, tag string, success bool, failureCode string, rolledBack bool, errMsg string) {
+	c.mu.Lock()
+	base := c.publicURL
+	c.mu.Unlock()
+	text := ops.DeployOutcomeMessage(base, ops.DeployNotice{AppName: app.Name, Tag: tag, JobID: jobID, Succeeded: success,
+		FailureCode: failureCode, RolledBack: rolledBack, Error: c.redact(app.ID, errMsg)})
+	c.notify(c.redact(app.ID, text))
 }
 
 // errRunnerPanic is the (generic) error stored for a job whose runner panicked. The
