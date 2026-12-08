@@ -26,6 +26,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/download"
 	"github.com/izzamoe/auto-deploy/internal/github"
 	"github.com/izzamoe/auto-deploy/internal/llmstxt"
+	"github.com/izzamoe/auto-deploy/internal/mcp"
 	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/redact"
@@ -281,10 +282,11 @@ func main() {
 	}
 	clientIPs := auth.NewClientIPResolver(serviceCfg.TrustedProxyCIDRs)
 	auth.SetAuditClientIP(clientIPs)
+	tokenFailures := auth.NewWindow(auth.TokenFailureMax, auth.TokenFailureWindow, nil) // shared by the admin API and /mcp
 	authMW := auth.Middleware(auth.MiddlewareConfig{
 		Sessions:     sessionMgr,
 		Tokens:       apiTokens,
-		TokenLimiter: auth.NewWindow(auth.TokenFailureMax, auth.TokenFailureWindow, nil),
+		TokenLimiter: tokenFailures,
 		ClientIP:     clientIPs,
 		// Routes keyed by a job id check the job's app against a scoped token's apps.
 		JobApp: func(jobID string) (string, bool) {
@@ -342,7 +344,7 @@ func main() {
 	}
 	appArgsHandler := admin.NewAppArgsHandler(appStore, appArgsStore)
 	adminAPIHandler.SetRollback(ops.NewRollback(ops.RollbackConfig{Apps: appStore, Queue: q, Cache: releaseCache})) // 003 FR-044
-	adminAPIHandler.SetPreflight(newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient)) // 003 FR-047
+	adminAPIHandler.SetPreflight(newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient))      // 003 FR-047
 	exposed := listenExposed(serviceCfg.ListenAddr, serviceCfg.TrustedProxyCIDRs)
 	if exposed {
 		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)
@@ -351,7 +353,7 @@ func main() {
 	contextOps := ops.NewContext(appStore, q, appEnvStore, envFlags, appArgsStore, ops.ContextConfig{
 		Version: llmstxt.Version, ListenExposure: exposed, Releases: contextReleases(githubClient),
 		CacheBytes: releaseCache.Bytes,
-		Proposals: func(g ops.Grant) []any { return pendingProposals(proposalsSvc, g) },
+		Proposals:  func(g ops.Grant) []any { return pendingProposals(proposalsSvc, g) },
 	})
 	contextHandler := admin.NewContextHandler(contextOps) // 003 FR-038
 	contextHandler.SetTrustsProxy(clientIPs.TrustsRemote)
@@ -435,6 +437,12 @@ func main() {
 		Jobs:        jobsHandler,
 		Context:     contextHandler,
 		Proposals:   proposalsHandler,
+		MCP: mcp.NewServer(mcp.Config{
+			Auth:           auth.NewTokenAuthenticator(apiTokens, adminUsers, nil),
+			ClientIPs:      clientIPs,
+			FailureLimiter: tokenFailures,
+			ServerVersion:  llmstxt.Version,
+		}),
 	})
 	go func() {
 		slog.Info("starting", "addr", serviceCfg.ListenAddr)

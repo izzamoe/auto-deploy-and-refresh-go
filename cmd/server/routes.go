@@ -7,6 +7,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
 	"github.com/izzamoe/auto-deploy/internal/llmstxt"
+	"github.com/izzamoe/auto-deploy/internal/mcp"
 	"github.com/izzamoe/auto-deploy/internal/webhook"
 )
 
@@ -39,6 +40,7 @@ type Deps struct {
 	Jobs        *admin.JobsHandler      // 003 FR-024, FR-026
 	Context     *admin.ContextHandler   // 003 FR-038
 	Proposals   *admin.ProposalsHandler // 003 FR-030..FR-037
+	MCP         *mcp.Server             // 003 FR-037: POST /mcp
 }
 
 // RegisterAll mounts every HTTP route of the server (NC-03). It is the single source
@@ -73,6 +75,10 @@ func RegisterAll(h *server.Hertz, d Deps) {
 	admin.RegisterJobRoutesHertz(h, d.Jobs, d.AuthMW)
 	admin.RegisterContextRoutesHertz(h, d.Context, d.AuthMW)
 	admin.RegisterProposalRoutesHertz(h, d.Proposals, d.AuthMW)
+	// /mcp has no AuthMW: the endpoint checks its own Bearer token (internal/mcp).
+	h.POST("/mcp", d.MCP.Handle)
+	h.GET("/mcp", d.MCP.NotAllowed)
+	h.DELETE("/mcp", d.MCP.NotAllowed)
 	// Pre-v1 paths stay for ONE release as deprecated aliases of the v1 routes (Q-7);
 	// register them after every v1 route.
 	admin.RegisterLegacyAPIAliases(h, d.AuthMW)

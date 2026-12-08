@@ -20,6 +20,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/cancel"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/mcp"
 	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
@@ -119,6 +120,7 @@ func newAuditEnv(t *testing.T) *auditEnv {
 		ServiceUnit: admin.NewServiceUnitAdminHandler(apps, envStore, argsStore),
 		SystemLogs:  admin.NewSystemLogsHandler("auto-deploy.service"),
 		Proposals:   admin.NewProposalsHandler(ops.NewProposals(ops.ProposalsConfig{Store: proposalStore, Apps: apps}), auth.NewReauth(users, 5, 15*time.Minute, nil)),
+		MCP:         mcp.NewServer(mcp.Config{Auth: auth.NewTokenAuthenticator(tokens, users, nil), ClientIPs: ips}),
 	})
 
 	e := &auditEnv{h: h, db: db, secret: "audit-webhook-secret-0123456789abcdef", cookie: mgr.CookieName() + "=" + iss.Token}
@@ -211,6 +213,15 @@ func TestAudit_EveryMutationOneRow(t *testing.T) {
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		method, template, _ := strings.Cut(line, " ")
 		if method != "POST" && method != "PUT" && method != "PATCH" && method != "DELETE" {
+			continue
+		}
+		if template == "/mcp" {
+			// 003 FR-037 (HANDOFF §6f.2): /mcp is a JSON-RPC endpoint, not a mutating REST route.
+			// One POST carries a tool call that may mutate or only read; a read is not audited
+			// (contracts/mcp-tools.md §1) and a mutation is audited by the service layer (ops),
+			// with the token, not by a per-request row. The replacement for this sweep is
+			// TestAudit_MCPToolCalls (every tool: a mutating one writes exactly one row with
+			// its token_id, a reading one writes none). GET/DELETE answer 405 and write nothing.
 			continue
 		}
 		path := e.concrete(template)

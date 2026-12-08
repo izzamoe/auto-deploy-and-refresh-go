@@ -6,6 +6,7 @@ DELETE /admin/api/v1/*path
 DELETE /admin/api/v1/apps/:id
 DELETE /admin/api/v1/session
 DELETE /admin/api/v1/tokens/:id
+DELETE /mcp
 GET /admin
 GET /admin/*path
 GET /admin/api
@@ -56,6 +57,7 @@ GET /deploy/v1/jobs/:jobId
 GET /deploy/v1/jobs/:jobId/wait
 GET /llms-full.txt
 GET /llms.txt
+GET /mcp
 HEAD /admin
 HEAD /admin/*path
 PATCH /admin/api
@@ -101,6 +103,7 @@ POST /admin/api/v1/proposals/:proposal_id/reject
 POST /admin/api/v1/session
 POST /admin/api/v1/telegram
 POST /admin/api/v1/tokens
+POST /mcp
 POST /webhook
 PUT /admin/api
 PUT /admin/api/*path

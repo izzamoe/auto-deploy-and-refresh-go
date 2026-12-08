@@ -175,6 +175,12 @@ var PublicRoutes = map[string]bool{
 	k("HEAD", "/admin"):        true,
 	k("GET", "/admin/*path"):   true,
 	k("HEAD", "/admin/*path"):  true,
+	// 003 G: /mcp authenticates itself (a Bearer scoped token only; no session, no cookie, no
+	// legacy_full) because its refusals are JSON-RPC errors with their own challenge. GET and
+	// DELETE are answered 405.
+	k("POST", "/mcp"):   true,
+	k("GET", "/mcp"):    true,
+	k("DELETE", "/mcp"): true,
 }
 
 // SessionOnlyRoutes refuse every API token, legacy_full included (FR-009).
