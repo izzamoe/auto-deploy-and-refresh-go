@@ -35,8 +35,9 @@ type Deps struct {
 	Releases    *admin.ReleasesHandler
 	ServiceUnit *admin.ServiceUnitAdminHandler
 	SystemLogs  *admin.SystemLogsHandler
-	Audit       *admin.AuditHandler // 003 FR-019
-	Jobs        *admin.JobsHandler  // 003 FR-024, FR-026
+	Audit       *admin.AuditHandler   // 003 FR-019
+	Jobs        *admin.JobsHandler    // 003 FR-024, FR-026
+	Context     *admin.ContextHandler // 003 FR-038
 }
 
 // RegisterAll mounts every HTTP route of the server (NC-03). It is the single source
@@ -69,6 +70,7 @@ func RegisterAll(h *server.Hertz, d Deps) {
 	admin.RegisterSystemRoutesHertz(h, d.SystemLogs, d.AuthMW)
 	admin.RegisterAuditRoutesHertz(h, d.Audit, d.AuthMW)
 	admin.RegisterJobRoutesHertz(h, d.Jobs, d.AuthMW)
+	admin.RegisterContextRoutesHertz(h, d.Context, d.AuthMW)
 	// Pre-v1 paths stay for ONE release as deprecated aliases of the v1 routes (Q-7);
 	// register them after every v1 route.
 	admin.RegisterLegacyAPIAliases(h, d.AuthMW)

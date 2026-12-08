@@ -25,6 +25,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/download"
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/llmstxt"
 	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
@@ -318,6 +319,15 @@ func main() {
 		os.Exit(1)
 	}
 	appArgsHandler := admin.NewAppArgsHandler(appStore, appArgsStore)
+	exposed := listenExposed(serviceCfg.ListenAddr, serviceCfg.TrustedProxyCIDRs)
+	if exposed {
+		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)
+	}
+	contextOps := ops.NewContext(appStore, q, appEnvStore, envFlags, appArgsStore, ops.ContextConfig{
+		Version: llmstxt.Version, ListenExposure: exposed, Releases: contextReleases(githubClient),
+	})
+	contextHandler := admin.NewContextHandler(contextOps) // 003 FR-038
+	contextHandler.SetTrustsProxy(clientIPs.TrustsRemote)
 	serviceUnitHandler := admin.NewServiceUnitAdminHandler(appStore, appEnvStore, appArgsStore)
 	systemLogsHandler := admin.NewSystemLogsHandler(serviceCfg.SelfServiceName)
 	serviceUnitHandler.SetSecretSource(secretSource)
@@ -371,6 +381,7 @@ func main() {
 		SystemLogs:  systemLogsHandler,
 		Audit:       admin.NewAuditHandler(auditStore),
 		Jobs:        jobsHandler,
+		Context:     contextHandler,
 	})
 	go func() {
 		slog.Info("starting", "addr", serviceCfg.ListenAddr)

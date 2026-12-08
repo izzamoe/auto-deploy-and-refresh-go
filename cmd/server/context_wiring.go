@@ -1,0 +1,62 @@
+package main
+
+import (
+	"context"
+	"net"
+	"strings"
+
+	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/ops"
+	"github.com/izzamoe/auto-deploy/internal/store"
+)
+
+// listenExposed reports whether the server is reachable directly although a proxy is
+// declared in front of it (003 FR-065): addr is not a loopback address and
+// TRUSTED_PROXY_CIDRS is set. A wildcard host (":9000", "0.0.0.0", "[::]") is exposed.
+func listenExposed(addr string, trusted []*net.IPNet) bool {
+	if len(trusted) == 0 {
+		return false
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false // not an address the server can listen on
+	}
+	if host == "" {
+		return true
+	}
+	if strings.EqualFold(host, "localhost") {
+		return false
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false // a name other than localhost: unknown, no claim is made
+	}
+	return !ip.IsLoopback()
+}
+
+// releaseLister is the part of the GitHub client the context needs.
+type releaseLister interface {
+	ListReleases(ctx context.Context, owner, repo string) ([]github.Release, error)
+}
+
+// contextReleases lists the releases of the app's repo that carry its artifact, for the
+// app context. The GitHub client does not report publish dates or digests, so only the tag
+// and the presence of the artifact are given (no value is invented).
+func contextReleases(lister releaseLister) func(ctx context.Context, app store.App) ([]ops.ReleaseInfo, error) {
+	return func(ctx context.Context, app store.App) ([]ops.ReleaseInfo, error) {
+		owner, repo, ok := strings.Cut(app.GithubRepo, "/")
+		if !ok {
+			return nil, nil
+		}
+		releases, err := lister.ListReleases(ctx, owner, repo)
+		if err != nil {
+			return nil, err
+		}
+		matching := github.FilterReleasesWithAsset(releases, app.ArtifactName)
+		out := make([]ops.ReleaseInfo, 0, len(matching))
+		for _, r := range matching {
+			out = append(out, ops.ReleaseInfo{Tag: r.TagName, HasArtifact: true})
+		}
+		return out, nil
+	}
+}

@@ -806,6 +806,34 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
+  /admin/api/v1/context:
+    get:
+      tags: [agent]
+      operationId: getAgentContext
+      summary: "Grant token pemanggil dan orientasi (FR-038; MCP autodeploy_get_context). Scope: token valid apa pun."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentContext" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /admin/api/v1/apps/{appId}/context:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+    get:
+      tags: [agent]
+      operationId: getAppContext
+      summary: "Konteks lengkap satu app untuk agent (scope apps:read; FR-038)"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppContext" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /admin/api/v1/jobs/{jobId}:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -1817,3 +1845,166 @@ components:
         createdAt: { type: string, format: date-time }
         startedAt: { type: [string, "null"], format: date-time }
         finishedAt: { type: [string, "null"], format: date-time }
+    JobSummary:
+      type: object
+      required: [jobId, tag, status, trigger, createdAt]
+      properties:
+        jobId: { type: string }
+        tag: { type: string }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        trigger: { $ref: "#/components/schemas/JobTrigger" }
+        failureCode: { oneOf: [{ $ref: "#/components/schemas/FailureCode" }, { type: "null" }] }
+        rolledBack: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+    ProposalStatus:
+      type: string
+      enum: [pending, approved, rejected, expired, executed, failed]
+    Proposal:
+      type: object
+      required: [proposalId, action, status, class, summary, diff, createdAt, expiresAt, createdBy]
+      properties:
+        proposalId: { type: string }
+        action: { $ref: "#/components/schemas/ProposalAction" }
+        appId: { type: string }
+        appName: { type: string }
+        status: { $ref: "#/components/schemas/ProposalStatus" }
+        class: { type: string, enum: [high, highest] }
+        summary: { type: string, description: "Dirender server dari params kanonik" }
+        diff:
+          type: array
+          items:
+            type: object
+            required: [field, to]
+            properties:
+              field: { type: string }
+              from: { type: [string, "null"] }
+              to: { type: [string, "null"] }
+              secret: { type: boolean }
+        untrustedReason: { type: string, description: "Alasan dari agent; tampilkan sebagai kutipan tak tepercaya" }
+        actionHash: { type: string }
+        approveUrl: { type: string }
+        createdBy:
+          type: object
+          required: [tokenId, tokenName]
+          properties:
+            tokenId: { type: string }
+            tokenName: { type: string }
+            agentName: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        decidedAt: { type: [string, "null"], format: date-time }
+        executedAt: { type: [string, "null"], format: date-time }
+        failureCode: { type: string }
+    AgentContext:
+      type: object
+      required: [server, grant, apps, pendingProposals]
+      properties:
+        server:
+          type: object
+          required: [version, goos, goarch]
+          properties:
+            version: { type: string }
+            goos: { type: string }
+            goarch: { type: string }
+            rustTarget: { type: string }
+            publicUrl: { type: string }
+            listenExposure: { type: boolean, description: "FR-065; hanya pada detail. true = mendengar alamat non-loopback padahal TRUSTED_PROXY_CIDRS diset" }
+        grant:
+          type: object
+          required: [kind, scopes, appIds]
+          properties:
+            tokenName: { type: string }
+            tokenPrefix: { type: string }
+            kind: { $ref: "#/components/schemas/TokenKind" }
+            scopes:
+              type: array
+              items: { $ref: "#/components/schemas/Scope" }
+            appIds:
+              type: array
+              items: { type: string }
+            expiresAt: { type: [string, "null"], format: date-time }
+        apps:
+          type: array
+          items:
+            type: object
+            required: [appId, name, enabled]
+            properties:
+              appId: { type: string }
+              name: { type: string }
+              enabled: { type: boolean }
+              installedTag: { type: [string, "null"] }
+              lastJob: { $ref: "#/components/schemas/JobSummary" }
+        pendingProposals:
+          type: array
+          items: { $ref: "#/components/schemas/Proposal" }
+    AppContext:
+      type: object
+      required: [app, env, args, recentJobs, service, webhook, build]
+      properties:
+        app:
+          type: object
+          required: [appId, name, enabled, githubRepo, artifactName, serviceName, binaryPath]
+          properties:
+            appId: { type: string }
+            name: { type: string }
+            enabled: { type: boolean }
+            githubRepo: { type: string }
+            artifactName: { type: string }
+            serviceName: { type: string }
+            binaryPath: { type: string }
+            runAsUser: { type: string }
+            hardening: { type: boolean }
+            healthUrl: { type: string }
+            requireDigest: { type: boolean }
+            unitManaged: { type: boolean, description: "false bila unit bukan hasil generate (LV-04)" }
+            startupTimeoutSec: { type: integer }
+            soakSec: { type: integer }
+        installedTag: { type: [string, "null"] }
+        env:
+          type: array
+          items: { $ref: "#/components/schemas/EnvVarView" }
+        args:
+          type: array
+          items: { type: string }
+        driftPending:
+          type: object
+          properties:
+            envChangedSinceUnitApply: { type: boolean }
+            argsChangedSinceUnitApply: { type: boolean }
+        service:
+          type: object
+          properties:
+            activeState: { type: string }
+            subState: { type: string }
+            nRestarts: { type: [integer, "null"] }
+            since: { type: [string, "null"], format: date-time }
+        recentJobs:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/JobSummary" }
+        releases:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [tag]
+            properties:
+              tag: { type: string }
+              publishedAt: { type: [string, "null"], format: date-time }
+              hasArtifact: { type: boolean }
+              hasDigest: { type: boolean }
+        webhook:
+          type: object
+          required: [url]
+          properties:
+            url: { type: string }
+            header: { type: string }
+        build:
+          type: object
+          properties:
+            hostGoarch: { type: string }
+            rustTarget: { type: string }
+            buildCommand: { type: string }
+        ciSnippet: { type: string }
+        cacheBytes: { type: integer, description: "NFR-013; ukuran cache rilis app ini (detail)" }

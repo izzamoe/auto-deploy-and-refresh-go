@@ -56,4 +56,7 @@ func (e *ValidationError) Error() string {
 // narrower rule than a session or a legacy_full token (FR-011..FR-013, Q22).
 type Caller struct {
 	Scoped bool
+	// BaseURL is the origin the caller reached the server on (scheme://host), used to build
+	// the webhook URL when the server has no configured public URL. Empty = relative paths.
+	BaseURL string
 }

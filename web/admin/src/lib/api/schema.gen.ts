@@ -456,6 +456,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Grant token pemanggil dan orientasi (FR-038; MCP autodeploy_get_context). Scope: token valid apa pun. */
+        get: operations["getAgentContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/apps/{appId}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        /** Konteks lengkap satu app untuk agent (scope apps:read; FR-038) */
+        get: operations["getAppContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/jobs/{jobId}": {
         parameters: {
             query?: never;
@@ -1126,6 +1162,136 @@ export interface components {
             startedAt?: string | null;
             /** Format: date-time */
             finishedAt?: string | null;
+        };
+        JobSummary: {
+            jobId: string;
+            tag: string;
+            status: components["schemas"]["JobStatus"];
+            trigger: components["schemas"]["JobTrigger"];
+            failureCode?: components["schemas"]["FailureCode"] | null;
+            rolledBack?: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt?: string | null;
+        };
+        /** @enum {string} */
+        ProposalStatus: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
+        Proposal: {
+            proposalId: string;
+            action: components["schemas"]["ProposalAction"];
+            appId?: string;
+            appName?: string;
+            status: components["schemas"]["ProposalStatus"];
+            /** @enum {string} */
+            class: "high" | "highest";
+            /** @description Dirender server dari params kanonik */
+            summary: string;
+            diff: {
+                field: string;
+                from?: string | null;
+                to: string | null;
+                secret?: boolean;
+            }[];
+            /** @description Alasan dari agent; tampilkan sebagai kutipan tak tepercaya */
+            untrustedReason?: string;
+            actionHash?: string;
+            approveUrl?: string;
+            createdBy: {
+                tokenId: string;
+                tokenName: string;
+                agentName?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** Format: date-time */
+            executedAt?: string | null;
+            failureCode?: string;
+        };
+        AgentContext: {
+            server: {
+                version: string;
+                goos: string;
+                goarch: string;
+                rustTarget?: string;
+                publicUrl?: string;
+                /** @description FR-065; hanya pada detail. true = mendengar alamat non-loopback padahal TRUSTED_PROXY_CIDRS diset */
+                listenExposure?: boolean;
+            };
+            grant: {
+                tokenName?: string;
+                tokenPrefix?: string;
+                kind: components["schemas"]["TokenKind"];
+                scopes: components["schemas"]["Scope"][];
+                appIds: string[];
+                /** Format: date-time */
+                expiresAt?: string | null;
+            };
+            apps: {
+                appId: string;
+                name: string;
+                enabled: boolean;
+                installedTag?: string | null;
+                lastJob?: components["schemas"]["JobSummary"];
+            }[];
+            pendingProposals: components["schemas"]["Proposal"][];
+        };
+        AppContext: {
+            app: {
+                appId: string;
+                name: string;
+                enabled: boolean;
+                githubRepo: string;
+                artifactName: string;
+                serviceName: string;
+                binaryPath: string;
+                runAsUser?: string;
+                hardening?: boolean;
+                healthUrl?: string;
+                requireDigest?: boolean;
+                /** @description false bila unit bukan hasil generate (LV-04) */
+                unitManaged?: boolean;
+                startupTimeoutSec?: number;
+                soakSec?: number;
+            };
+            installedTag?: string | null;
+            env: components["schemas"]["EnvVarView"][];
+            args: string[];
+            driftPending?: {
+                envChangedSinceUnitApply?: boolean;
+                argsChangedSinceUnitApply?: boolean;
+            };
+            service: {
+                activeState?: string;
+                subState?: string;
+                nRestarts?: number | null;
+                /** Format: date-time */
+                since?: string | null;
+            };
+            recentJobs: components["schemas"]["JobSummary"][];
+            releases?: {
+                tag: string;
+                /** Format: date-time */
+                publishedAt?: string | null;
+                hasArtifact?: boolean;
+                hasDigest?: boolean;
+            }[];
+            webhook: {
+                url: string;
+                header?: string;
+            };
+            build: {
+                hostGoarch?: string;
+                rustTarget?: string;
+                buildCommand?: string;
+            };
+            ciSnippet?: string;
+            /** @description NFR-013; ukuran cache rilis app ini (detail) */
+            cacheBytes?: number;
         };
     };
     responses: {
@@ -2322,6 +2488,52 @@ export interface operations {
                 };
             };
             503: components["responses"]["QueueFull"];
+        };
+    };
+    getAgentContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentContext"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getAppContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppContext"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getJob: {
