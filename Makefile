@@ -1,4 +1,4 @@
-.PHONY: dev build build-arm64 build-linux-amd64 build-linux-arm64 package-release release release-validate-local vet clean test admin-ui lint llms llms-check \
+.PHONY: dev build build-arm64 build-linux-amd64 build-linux-arm64 package-release release release-validate-local vet clean test admin-ui lint llms llms-check changelog-check \
 	fe-install fe-typecheck fe-test api-types-install api-types api-types-check vuln e2e ci
 
 GOVULNCHECK_VERSION := v1.10.0
@@ -72,6 +72,13 @@ llms-check:
 	rm -rf "$$tmp"; \
 	echo "llms.txt is up to date."
 
+# Release gate for docs/changelog.md (addendum 003-C, FR-C04): the file must parse, and when
+# VERSION names a tag (vX.Y.Z, vX.Y.Z-N-gHASH) the file must hold that version's entry; an
+# exact tag needs a dated entry (not TBD). An untagged VERSION (dev, a bare commit) only checks
+# that the file parses.
+changelog-check:
+	go run ./cmd/changelogcheck -file docs/changelog.md -version "$(VERSION)"
+
 vet:
 	go vet ./...
 
@@ -135,4 +142,4 @@ e2e:
 	fi
 
 # Full local gate, same order as CI.
-ci: llms-check vet test vuln fe-install fe-typecheck fe-test api-types-check build e2e
+ci: llms-check changelog-check vet test vuln fe-install fe-typecheck fe-test api-types-check build e2e

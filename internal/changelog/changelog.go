@@ -231,6 +231,27 @@ func CurrentVersion(stamp string, entries []Entry) string {
 	return ""
 }
 
+// Check is the release gate behind `make changelog-check` (FR-C04): a build stamped with a
+// version (git describe: vX.Y.Z, vX.Y.Z-N-gHASH, with or without -dirty) needs an entry for
+// vX.Y.Z, and an exact, clean tag needs a dated one (not TBD). A build with no tag in its
+// stamp ("dev", a bare commit) is not checked.
+func Check(entries []Entry, stamp string) error {
+	m := stampRE.FindStringSubmatch(stamp)
+	if m == nil {
+		return nil
+	}
+	for _, e := range entries {
+		if e.Version != m[1] {
+			continue
+		}
+		if m[2] == "" && m[3] == "" && e.Date == "" {
+			return fmt.Errorf("changelog: %s is a release tag but its entry is still TBD; give it the release date", e.Version)
+		}
+		return nil
+	}
+	return fmt.Errorf("changelog: no entry for %s in docs/changelog.md; add `## %s — YYYY-MM-DD` before the release", m[1], m[1])
+}
+
 var (
 	embeddedOnce    sync.Once
 	embeddedEntries []Entry
