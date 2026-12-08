@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: auto-deploy admin API
-  version: "1.0.0"
+  version: "1.1.0"
   description: "Kontrak API admin v1 auto-deploy (fitur 001). Semua respons error memakai skema Error. Bentuk respons sukses mempertahankan bentuk HEAD 7c385e8 (admin_api.go) kecuali yang ditandai BARU."
 servers:
   - url: /
