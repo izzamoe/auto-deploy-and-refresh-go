@@ -17,13 +17,15 @@ export interface ConfirmDialogContentProps {
   cancelLabel?: string;
   onConfirm: () => void;
   busy?: boolean;
+  /** Style of the confirm button; default "destructive" (this dialog confirms destructive actions). */
+  confirmVariant?: "destructive" | "default";
   /** Extra content between the text and the buttons (e.g. a checkbox). */
   children?: ReactNode;
   /** Focus goes back here when the dialog closes (the element that opened it). */
   returnFocus: RefObject<HTMLElement | null>;
 }
 
-export function ConfirmDialogContent({ open, onOpenChange, title, body, confirmLabel, cancelLabel, onConfirm, busy = false, children, returnFocus }: ConfirmDialogContentProps) {
+export function ConfirmDialogContent({ open, onOpenChange, title, body, confirmLabel, cancelLabel, onConfirm, busy = false, confirmVariant = "destructive", children, returnFocus }: ConfirmDialogContentProps) {
   const { t } = useI18n();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -46,7 +48,7 @@ export function ConfirmDialogContent({ open, onOpenChange, title, body, confirmL
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {cancelLabel ?? t("common.cancel")}
           </Button>
-          <Button type="button" variant="destructive" disabled={busy} onClick={onConfirm}>
+          <Button type="button" variant={confirmVariant} disabled={busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </DialogFooter>

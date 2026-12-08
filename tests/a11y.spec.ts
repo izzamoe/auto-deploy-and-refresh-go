@@ -5,7 +5,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import type { Page, WebSocketRoute } from '@playwright/test';
-import { EMPTY_STATE, STATIC_ROUTES, adminURL, baseURL, browserHeaders, firstApp, ready, setPrefs } from './helpers';
+import { EMPTY_STATE, STATIC_ROUTES, adminURL, baseURL, browserHeaders, firstApp, ready, seedProposals, setPrefs } from './helpers';
 import type { Locale, Theme } from './helpers';
 
 // Dialogs fade in; axe would read the blended colours of a half-transparent frame.
@@ -50,6 +50,24 @@ for (const locale of LOCALES) {
         expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(theme === 'dark');
         expect(await page.evaluate(() => document.documentElement.lang)).toBe(locale);
         await scan(page, `${locale}/${theme} /audit/`);
+      });
+
+      // 003 T078 (FR-033, NFR-015): the Approvals page with a high and a highest proposal (and an
+      // untrusted reason) so the cards, the diff table and the reason block are scanned.
+      test('/approvals/', async ({ page, context, request }) => {
+        const app = await firstApp(request);
+        await seedProposals(request, app, [
+          { action: 'service.stop', reason: 'a11y scan' },
+          { action: 'app.delete', reason: 'a11y scan <b>markup</b>' },
+        ]);
+        await setPrefs(context, locale, theme);
+        await page.goto(adminURL('/approvals/'));
+        await ready(page);
+        await expect(page.getByTestId('approvals-page')).toBeVisible();
+        await expect(page.getByTestId('proposal').first()).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(theme === 'dark');
+        expect(await page.evaluate(() => document.documentElement.lang)).toBe(locale);
+        await scan(page, `${locale}/${theme} /approvals/`);
       });
 
       test('/apps/edit/?id=<id>', async ({ page, context, request }) => {

@@ -25,6 +25,7 @@ import { idNotifications } from "./id/notifications";
 import { idPassword } from "./id/password";
 import { idAudit } from "./id/audit";
 import { idErrors003 } from "./id/errors003";
+import { idApprovals } from "./id/approvals";
 
 export const id = {
   ...idCore,
@@ -41,6 +42,7 @@ export const id = {
   ...idPassword,
   ...idAudit,
   ...idErrors003,
+  ...idApprovals,
 } as const;
 
 export type MessageKey = keyof typeof id;

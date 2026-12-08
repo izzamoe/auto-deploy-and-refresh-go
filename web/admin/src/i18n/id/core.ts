@@ -34,6 +34,7 @@ export const idCore = {
   "nav.logs": "Log sistem",
   "nav.account": "Akun",
   "nav.audit": "Audit",
+  "nav.approvals": "Persetujuan",
   "shell.greeting": "Halo, {name}",
   "shell.subtitle": "{active} aplikasi aktif · {running} berjalan",
   "shell.subtitle.one": "{active} aplikasi aktif · {running} berjalan",
