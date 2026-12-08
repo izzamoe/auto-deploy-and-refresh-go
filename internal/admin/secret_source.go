@@ -3,6 +3,7 @@ package admin
 import (
 	"log/slog"
 
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/redact"
 	"github.com/izzamoe/auto-deploy/internal/store"
 )
@@ -34,7 +35,7 @@ func (s *EnvSecretSource) secretsOf(appID string) []redact.Secret {
 		slog.Warn("redact: load env failed; redacting patterns only", "app", appID, "err", err)
 		return nil
 	}
-	names := envNames(vars)
+	names := ops.Names(vars)
 	var flags map[string]bool
 	if s.flags != nil {
 		if flags, err = s.flags.Resolve(appID, names); err != nil {

@@ -15,6 +15,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/events"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
 
@@ -26,6 +27,7 @@ import (
 type AdminAPIHandler struct {
 	store   *store.AppStore
 	queue   *store.DeployQueue
+	deploy  *ops.Deploy // 003 R-ARCH1: the enqueue rules live in internal/ops
 	tracker *progress.ProgressTracker
 	cancel  *cancel.CancelService
 	// now is the clock of /stats; tests freeze it.
@@ -72,7 +74,7 @@ func (p *eventPublisher) refreshService(appID string) {
 }
 
 func NewAdminAPIHandler(store *store.AppStore, queue *store.DeployQueue, tracker *progress.ProgressTracker, cancel *cancel.CancelService) *AdminAPIHandler {
-	return &AdminAPIHandler{store: store, queue: queue, tracker: tracker, cancel: cancel, now: time.Now}
+	return &AdminAPIHandler{store: store, queue: queue, deploy: ops.NewDeploy(store, queue), tracker: tracker, cancel: cancel, now: time.Now}
 }
 
 // adminAPIErrorResponse is the one error envelope of the admin API (FR-021):
@@ -837,14 +839,15 @@ func idempotencyScope(c *app.RequestContext) string {
 }
 
 func (h *AdminAPIHandler) manualDeploy(c *app.RequestContext) {
-
 	id := c.Param("id")
 	app, ok := h.getAppOr404(c, id)
 	if !ok {
 		return
 	}
+	// A disabled app is refused before the body is read (v1.18.0 order); ops.Deploy
+	// enforces the same rule for the other callers (CLI, MCP).
 	if !app.Enabled {
-		writeAdminAPIErrorHertz(c, consts.StatusBadRequest, "Cannot deploy disabled app")
+		h.writeDeployError(c, ops.ErrAppDisabled, "Cannot deploy disabled app", "", "", "")
 		return
 	}
 
@@ -852,29 +855,10 @@ func (h *AdminAPIHandler) manualDeploy(c *app.RequestContext) {
 	if !decodeAdminAPIJSONHertz(c, &body) {
 		return
 	}
-	if body.Tag == "" {
-		writeAdminAPIValidationErrorHertz(c, []string{"Tag is required"})
-		return
-	}
 
-	jobID, err := h.queue.EnqueueManualWithID(id, body.Tag)
+	jobID, err := h.deploy.Manual(id, body.Tag)
 	if err != nil {
-		if errors.Is(err, store.ErrInvalidTag) {
-			// B15: a malformed tag is the caller's mistake (400 invalid_tag), never a 500,
-			// and the validation detail is not echoed back.
-			writeError(c, consts.StatusBadRequest, httpx.CodeInvalidTag, "Invalid tag")
-			return
-		}
-		if errors.Is(err, store.ErrDuplicate) {
-			writeDuplicateJob(c, err, "Deploy already queued for this tag")
-			return
-		}
-		if errors.Is(err, store.ErrQueueFull) {
-			writeAdminAPIErrorHertz(c, consts.StatusServiceUnavailable, "Queue is full")
-			return
-		}
-		logHandlerError(c, "queue manual deploy failed", err)
-		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to queue deploy")
+		h.writeDeployError(c, err, "Cannot deploy disabled app", "Deploy already queued for this tag", "queue manual deploy failed", "Failed to queue deploy")
 		return
 	}
 
@@ -887,6 +871,35 @@ func (h *AdminAPIHandler) manualDeploy(c *app.RequestContext) {
 		"statusUrl": adminJobURL(jobID),
 		"waitUrl":   adminJobURL(jobID) + "/wait",
 	})
+}
+
+// writeDeployError maps the failure of an enqueue (ops.Deploy) to its HTTP answer.
+func (h *AdminAPIHandler) writeDeployError(c *app.RequestContext, err error, disabledMsg, duplicateMsg, logMsg, failMsg string) {
+	var ve *ops.ValidationError
+	switch {
+	case errors.Is(err, ops.ErrNotFound):
+		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "App not found")
+	case errors.Is(err, ops.ErrAppDisabled):
+		writeAdminAPIErrorHertz(c, consts.StatusBadRequest, disabledMsg)
+	case errors.As(err, &ve):
+		msgs := make([]string, 0, len(ve.Fields))
+		for _, f := range ve.Fields {
+			msgs = append(msgs, f.Message)
+		}
+		writeAdminAPIValidationErrorHertz(c, msgs)
+	case errors.Is(err, store.ErrInvalidTag):
+		// B15: a malformed tag is the caller's mistake (400 invalid_tag), never a 500,
+		// and the validation detail is not echoed back.
+		writeError(c, consts.StatusBadRequest, httpx.CodeInvalidTag, "Invalid tag")
+	case errors.Is(err, store.ErrDuplicate):
+		writeDuplicateJob(c, err, duplicateMsg)
+	case errors.Is(err, store.ErrQueueFull):
+		// 003 NC-21: a retry obeys the per-app pending quota like any enqueue.
+		writeAdminAPIErrorHertz(c, consts.StatusServiceUnavailable, "Queue is full")
+	default:
+		logHandlerError(c, logMsg, err)
+		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, failMsg)
+	}
 }
 
 // adminJobURL is the admin API path of one job (GET /admin/api/v1/jobs/{jobId}).
@@ -1002,37 +1015,17 @@ func (h *AdminAPIHandler) RetryHistoryJobHertz(ctx context.Context, c *app.Reque
 	}
 
 	jobID := c.Param("id")
-	job, err := h.queue.GetJob(jobID)
+	appID, retryJobID, err := h.deploy.Retry(jobID)
 	if err != nil {
-		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
-		return
-	}
-	app, ok := h.getAppOr404(c, job.AppID)
-	if !ok {
-		return
-	}
-	if !app.Enabled {
-		writeAdminAPIErrorHertz(c, consts.StatusBadRequest, "Cannot retry disabled app")
+		if errors.Is(err, ops.ErrNotFound) && appID == "" {
+			writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
+			return
+		}
+		h.writeDeployError(c, err, "Cannot retry disabled app", "Deploy already pending for this tag", "create retry job failed", "Failed to create retry job")
 		return
 	}
 
-	retryJobID, err := h.queue.CreateRetryJob(jobID, app.ID, job.Tag)
-	if err != nil {
-		if errors.Is(err, store.ErrDuplicate) {
-			writeDuplicateJob(c, err, "Deploy already pending for this tag")
-			return
-		}
-		if errors.Is(err, store.ErrQueueFull) {
-			// 003 NC-21: a retry obeys the per-app pending quota like any enqueue.
-			writeAdminAPIErrorHertz(c, consts.StatusServiceUnavailable, "Queue is full")
-			return
-		}
-		logHandlerError(c, "create retry job failed", err)
-		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to create retry job")
-		return
-	}
-
-	auth.AuditRequest(c, auth.EventDeployRetry, "", "appId", job.AppID, "retryJobId", retryJobID, "retryOf", c.Param("id"))
+	auth.AuditRequest(c, auth.EventDeployRetry, "", "appId", appID, "retryJobId", retryJobID, "retryOf", c.Param("id"))
 	c.JSON(consts.StatusAccepted, map[string]string{"status": "queued", "jobId": retryJobID})
 }
 

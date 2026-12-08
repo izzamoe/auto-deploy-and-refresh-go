@@ -22,13 +22,14 @@ import (
 type JobsHandler struct {
 	apps    *store.AppStore
 	jobs    ops.JobSource
+	ops     *ops.Jobs
 	waiter  *ops.JobWaiter
 	secrets SecretSource // errorMsg redaction (FR-016); nil = patterns only
 }
 
 // NewJobsHandler builds the handler; waiter nil = /wait answers the current state at once.
 func NewJobsHandler(apps *store.AppStore, jobs ops.JobSource, waiter *ops.JobWaiter) *JobsHandler {
-	return &JobsHandler{apps: apps, jobs: jobs, waiter: waiter}
+	return &JobsHandler{apps: apps, jobs: jobs, ops: ops.NewJobs(jobs, apps), waiter: waiter}
 }
 
 // SetSecretSource gives the handler the secret values to redact from errorMsg.
@@ -99,8 +100,8 @@ func (h *JobsHandler) detailJSON(d *store.JobDetail, appName string) jobDetailJS
 
 // loadJob returns the job of the path when the principal may see its app; else 404.
 func (h *JobsHandler) loadJob(c *app.RequestContext) (*store.JobDetail, string, bool) {
-	d, err := h.jobs.GetJobDetail(c.Param("job_id"))
-	if errors.Is(err, store.ErrJobNotFound) || (err == nil && !principalAllowsApp(c, d.AppID)) {
+	v, err := h.ops.Get(c.Param("job_id"), func(appID string) bool { return principalAllowsApp(c, appID) })
+	if errors.Is(err, ops.ErrNotFound) {
 		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
 		return nil, "", false
 	}
@@ -109,11 +110,7 @@ func (h *JobsHandler) loadJob(c *app.RequestContext) (*store.JobDetail, string, 
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load job")
 		return nil, "", false
 	}
-	name := ""
-	if a, err := h.apps.Get(d.AppID); err == nil && a != nil {
-		name = a.Name
-	}
-	return d, name, true
+	return v.Detail, v.AppName, true
 }
 
 // GetJobHertz handles GET /admin/api/v1/jobs/{jobId}.
