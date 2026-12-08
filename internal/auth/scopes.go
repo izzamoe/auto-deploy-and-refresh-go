@@ -119,6 +119,7 @@ var ScopeRegistry = map[string]RouteScope{
 
 	// Deploy (deploy). The retry route takes a JOB id in :id (admin_api.go:1047).
 	k("POST", v1+"/apps/:id/deploy"):     {Scope: ScopeDeploy, AppFrom: AppFromPath, Param: "id"},
+	k("POST", v1+"/apps/:id/rollback"):   {Scope: ScopeDeploy, AppFrom: AppFromPath, Param: "id"}, // FR-044
 	k("POST", v1+"/history/:id/retry"):   {Scope: ScopeDeploy, AppFrom: AppFromJob, Param: "id"},
 	k("POST", v1+"/jobs/:job_id/cancel"): {Scope: ScopeDeploy, AppFrom: AppFromJob, Param: "job_id"},
 	k("POST", v1+"/apps/:app_id/cancel"): {Scope: ScopeDeploy, AppFrom: AppFromPath, Param: "app_id"},

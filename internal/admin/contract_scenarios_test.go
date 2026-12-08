@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/store"
 )
 
 // notYetCovered lists IMPLEMENTED operations that have no contract case yet, with the
@@ -163,6 +164,31 @@ func TestContract(t *testing.T) {
 		e.do(contractCall{op: "cancelJob", method: "POST", path: "/admin/api/v1/jobs/" + jobID + "/cancel", status: 200})
 		e.do(contractCall{op: "cancelAppJobs", method: "POST", path: "/admin/api/v1/apps/" + appID + "/cancel", status: 200})
 		e.do(contractCall{op: "cancelAppJobs", method: "POST", path: "/admin/api/v1/apps/nope/cancel", status: 404})
+	})
+
+	// 003 T081 (rollbackApp): the history of an app with two releases that ran, then a rollback.
+	t.Run("rollback", func(t *testing.T) {
+		_, body := e.do(contractCall{op: "createApp", method: "POST", path: "/admin/api/v1/apps", status: 201, body: map[string]any{
+			"name": "rb-app", "binaryPath": "/opt/rb/app", "serviceName": "rb.service",
+			"githubRepo": "owner/rb", "artifactName": "rb-linux", "webhookSecret": strings.Repeat("k", 32),
+		}})
+		rbID := jsonField(t, body, "app", "id")
+		for _, tag := range []string{"v1.0.0", "v2.0.0"} {
+			if err := e.queue.Enqueue(rbID, tag); err != nil {
+				t.Fatal(err)
+			}
+			id := dequeueJob(t, e.queue, rbID, tag)
+			if _, err := e.queue.MarkTerminal(store.TerminalUpdate{ID: id, Status: "succeeded", ArtifactSHA256: "sha-" + tag}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rb := func(target string) map[string]string { return map[string]string{"target": target, "reason": "the new release crashes"} }
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("previous"), status: 202})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("v1.0.0"), status: 409}) // already queued
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("v9.9.9"), status: 400, invalid: true})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: map[string]string{"target": "previous"}, status: 400, invalid: true})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/nope/rollback", body: rb("previous"), status: 404})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("previous"), noCookie: true, status: 401})
 	})
 
 	t.Run("releases", func(t *testing.T) {

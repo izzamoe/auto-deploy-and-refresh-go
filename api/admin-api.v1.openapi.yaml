@@ -424,6 +424,43 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
+  /admin/api/v1/apps/{appId}/rollback:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+    post:
+      tags: [apps]
+      operationId: rollbackApp
+      summary: "BARU 003: rollback ke previous atau tag yang pernah sukses di app ini (scope deploy; FR-044). Job trigger=rollback lewat health gate; sumber binary dari cache rilis bila sha256-nya cocok, kalau tidak diunduh ulang dan harus cocok dengan sha256 yang tercatat (FR-045). Target yang tidak pernah sukses / sedang terpasang = 400 rollback_target_invalid."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RollbackRequest" }
+      responses:
+        "202":
+          description: Masuk antrean
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RollbackAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "duplicate: rollback ke tag ini sudah antre/berjalan (activeJobId); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/QueueFull" }
   /admin/api/v1/apps/{appId}/cancel:
     parameters:
       - $ref: "#/components/parameters/AppId"
@@ -2013,6 +2050,23 @@ components:
     ProposalStatus:
       type: string
       enum: [pending, approved, rejected, expired, executed, failed]
+    RollbackRequest:
+      type: object
+      additionalProperties: false
+      required: [target, reason]
+      properties:
+        target: { type: string, minLength: 1, description: "previous = tag sukses terbaru yang bukan installedTag; atau tag yang pernah sukses di app ini" }
+        reason: { type: string, minLength: 1, maxLength: 500, description: "Dicatat di audit (teks bebas dari pemanggil, tak tepercaya)." }
+    RollbackAccepted:
+      type: object
+      required: [status, tag, jobId, source]
+      properties:
+        status: { type: string, enum: [queued] }
+        tag: { type: string, description: "Tag tujuan rollback." }
+        jobId: { type: string }
+        source: { type: string, enum: [cache, download], description: "cache = dari cache rilis lokal (tanpa jaringan); download = diunduh ulang dan dicocokkan dengan sha256 yang tercatat." }
+        statusUrl: { type: string }
+        waitUrl: { type: string }
     PreflightCheck:
       type: object
       required: [name, ok]

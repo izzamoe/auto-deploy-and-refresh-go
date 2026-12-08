@@ -86,6 +86,7 @@ POST /admin/api/v1/apps
 POST /admin/api/v1/apps/:app_id/cancel
 POST /admin/api/v1/apps/:id/deploy
 POST /admin/api/v1/apps/:id/env/:name/reveal
+POST /admin/api/v1/apps/:id/rollback
 POST /admin/api/v1/apps/:id/service-unit/apply
 POST /admin/api/v1/apps/:id/service/:action
 POST /admin/api/v1/apps/:id/toggle

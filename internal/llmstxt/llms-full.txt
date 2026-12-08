@@ -554,6 +554,7 @@ matches what the binary actually serves.
 | POST | `/admin/api/v1/apps/:id/env/:name/reveal` | admin session |
 | GET | `/admin/api/v1/apps/:id/logs` | admin session |
 | GET | `/admin/api/v1/apps/:id/releases` | admin session |
+| POST | `/admin/api/v1/apps/:id/rollback` | admin session |
 | POST | `/admin/api/v1/apps/:id/service-unit/apply` | admin session |
 | GET | `/admin/api/v1/apps/:id/service-unit/preview` | admin session |
 | POST | `/admin/api/v1/apps/:id/service/:action` | admin session |

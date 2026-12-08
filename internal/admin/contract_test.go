@@ -190,7 +190,9 @@ func newContractEnv(t *testing.T, cov *contractCoverage) *contractEnv {
 	waiter := ops.NewJobWaiter(queue, ops.WaitOptions{MaxHold: 200 * time.Millisecond, PerCredential: 4, Global: 32})
 	t.Cleanup(queue.AddJobObserver(waiter))
 	RegisterJobRoutesHertz(h, NewJobsHandler(apps, queue, waiter), mw)
-	RegisterAdminAPIRoutesHertz(h, NewAdminAPIHandler(apps, queue, progress.NewProgressTracker(), cancel.NewCancelService(queue)), mw)
+	adminAPI := NewAdminAPIHandler(apps, queue, progress.NewProgressTracker(), cancel.NewCancelService(queue))
+	adminAPI.SetRollback(ops.NewRollback(ops.RollbackConfig{Apps: apps, Queue: queue})) // 003 T081: rollbackApp
+	RegisterAdminAPIRoutesHertz(h, adminAPI, mw)
 
 	return &contractEnv{
 		t: t, doc: doc, router: router, h: h, mgr: mgr, apps: apps, queue: queue,

@@ -386,8 +386,19 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	downloadCtx, stopDownloadCancelWatcher := deployDownloadContext(parent, jobID, control)
 	var summary store.DownloadSummary
 	var err error
+	// 003 H: a rollback to a release the cache still holds needs no download (SC-009).
+	cachePath, _ := cachedRelease(parent, app.ID, tag)
+	fromCache := false
+	if cachePath != "" {
+		if summary, err = copyCachedRelease(cachePath, tmpPath); err == nil {
+			fromCache = true
+		} else {
+			slog.Warn("rollback: the cached release could not be copied; downloading it again", "app", app.ID, "tag", tag, "err", err)
+			err = nil
+		}
+	}
 	// FR-067: a webhook deploy waits (bounded) for an asset that is still being uploaded.
-	for waited := time.Duration(0); ; waited += artifactWaitInterval {
+	for waited := time.Duration(0); !fromCache; waited += artifactWaitInterval {
 		var url string
 		var headers map[string]string
 		url, headers, err = resolveArtifactDownload(downloadCtx, resolver, app.GithubRepo, tag, app.ArtifactName)
@@ -449,7 +460,14 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 		return summary, err
 	}
 	// FR-045: ELF type + architecture, then the release digest (Q-14).
-	sum, verified, verifyErr := verifyArtifact(downloadCtx, app, resolver, tag, tmpPath)
+	var sum string
+	var verified bool
+	var verifyErr error
+	if rs, isRollback := rollbackSourceOf(parent); isRollback {
+		sum, verified, verifyErr = verifyRolledBack(downloadCtx, app, resolver, tag, tmpPath, rs.ExpectedSHA256)
+	} else {
+		sum, verified, verifyErr = verifyArtifact(downloadCtx, app, resolver, tag, tmpPath)
+	}
 	summary.SHA256, summary.Verified = sum, verified
 	if verifyErr != nil {
 		tracker.Fail(app.ID)

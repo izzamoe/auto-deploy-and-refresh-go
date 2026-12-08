@@ -71,6 +71,10 @@ const EventDeployRetry = "deploy.retry"
 // since nothing is queued.
 const EventDeployPreflight = "deploy.preflight"
 
+// EventRollbackRequested is a rollback queued by a caller (003 FR-044). EventDeployRollback is the
+// automatic rollback of a failed deploy; the two are different facts.
+const EventRollbackRequested = "deploy.rollback_requested"
+
 // SetAuditEvent names the result row the middleware writes for this request.
 func SetAuditEvent(c *app.RequestContext, event string) { c.Set(ctxAuditEvent, event) }
 
@@ -349,6 +353,8 @@ func routeEvent(method, template string) string {
 		return EventAppSecretRotated
 	case "POST /apps/:id/deploy":
 		return EventDeployManual
+	case "POST /apps/:id/rollback":
+		return EventRollbackRequested
 	case "POST /history/:id/retry":
 		return EventDeployRetry
 	case "POST /jobs/:job_id/cancel", "POST /apps/:app_id/cancel":

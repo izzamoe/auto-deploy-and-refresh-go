@@ -195,6 +195,20 @@ func main() {
 		db.Close()
 		os.Exit(1)
 	}
+	// 003 FR-045: the validated binaries of the last N releases of each app stay on the data disk,
+	// so a rollback works without GitHub. Filled by the coordinator after a successful deploy.
+	releaseCacheStore, err := store.NewReleaseCacheStore(db)
+	if err != nil {
+		slog.Error("release cache store init failed", "err", err)
+		db.Close()
+		os.Exit(1)
+	}
+	releaseCache := deploy.NewReleaseCache(deploy.ReleaseCacheConfig{
+		Dir:       filepath.Join(filepath.Dir(serviceCfg.QueueDBPath), "releases"),
+		PerApp:    serviceCfg.ReleaseCachePerApp,
+		Store:     releaseCacheStore,
+		Installed: q.InstalledTag,
+	})
 	coord, githubConfigHandler := startDeployPipeline(ctx, deployWiring{
 		Apps: appStore, Queue: q, Tracker: tracker,
 		Runner: func(app *store.App, jobID, tag string) (store.DownloadSummary, error) {
@@ -202,6 +216,12 @@ func main() {
 			runCtx := ctx
 			if job, err := q.GetJob(jobID); err == nil && job != nil {
 				runCtx = deploy.WithTrigger(ctx, job.Trigger)
+				if job.Trigger == "rollback" {
+					// 003 FR-044/FR-045: from the cache when it still matches, else downloaded and
+					// held to the digest recorded when the release was deployed.
+					recorded, _, _ := q.SucceededRelease(app.ID, tag)
+					runCtx = deploy.WithRollbackSource(runCtx, deploy.RollbackSource{Cache: releaseCache, ExpectedSHA256: recorded})
+				}
 			}
 			return deploy.DeployArtifactContext(runCtx, app, jobID, tag, tracker, dlClient, cancelService, githubClient)
 		},
@@ -209,6 +229,7 @@ func main() {
 		Configure: func(c *coordinator.Coordinator) {
 			c.SetLogCapturer(deploy.CaptureServiceLogsSince)
 			c.SetEventSink(adminEventHub) // job_status after every terminal MarkDone (events-ws.md 3.4)
+			c.SetReleaseCache(releaseCache)
 		},
 	})
 	telegramConfigStore, err := store.NewTelegramConfigStore(db)
@@ -320,26 +341,12 @@ func main() {
 		os.Exit(1)
 	}
 	appArgsHandler := admin.NewAppArgsHandler(appStore, appArgsStore)
+	adminAPIHandler.SetRollback(ops.NewRollback(ops.RollbackConfig{Apps: appStore, Queue: q, Cache: releaseCache})) // 003 FR-044
 	adminAPIHandler.SetPreflight(newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient)) // 003 FR-047
 	exposed := listenExposed(serviceCfg.ListenAddr, serviceCfg.TrustedProxyCIDRs)
 	if exposed {
 		slog.Warn("listening on a non-loopback address while TRUSTED_PROXY_CIDRS is set: a client that reaches this port directly can forge the proxy headers; bind to 127.0.0.1 behind the proxy", "addr", serviceCfg.ListenAddr)
 	}
-	// 003 FR-045: the validated binaries of the last N releases of each app stay on the data disk,
-	// so a rollback works without GitHub. Filled by the coordinator after a successful deploy.
-	releaseCacheStore, err := store.NewReleaseCacheStore(db)
-	if err != nil {
-		slog.Error("release cache store init failed", "err", err)
-		db.Close()
-		os.Exit(1)
-	}
-	releaseCache := deploy.NewReleaseCache(deploy.ReleaseCacheConfig{
-		Dir:       filepath.Join(filepath.Dir(serviceCfg.QueueDBPath), "releases"),
-		PerApp:    serviceCfg.ReleaseCachePerApp,
-		Store:     releaseCacheStore,
-		Installed: q.InstalledTag,
-	})
-	coord.SetReleaseCache(releaseCache)
 	var proposalsSvc *ops.Proposals // built below, once the handlers whose changes it runs exist
 	contextOps := ops.NewContext(appStore, q, appEnvStore, envFlags, appArgsStore, ops.ContextConfig{
 		Version: llmstxt.Version, ListenExposure: exposed, Releases: contextReleases(githubClient),

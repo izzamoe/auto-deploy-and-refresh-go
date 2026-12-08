@@ -39,6 +39,8 @@ type AdminAPIHandler struct {
 	idem    httpx.IdempotencyStore // nil: Idempotency-Key is ignored
 	// preflight answers POST /apps/{id}/deploy?dryRun=true; nil: 501.
 	preflight *ops.Preflight
+	// rollback answers POST /apps/{id}/rollback; nil: 501.
+	rollback *ops.Rollback
 	eventPublisher
 }
 
@@ -1233,6 +1235,7 @@ func RegisterAdminAPIRoutesHertz(h *server.Hertz, handler *AdminAPIHandler, auth
 	api.POST("/apps/:id/toggle", handler.ToggleAppHertz)
 	api.POST("/apps/:id/webhook-secret/rotate", handler.RotateWebhookSecretHertz)
 	api.POST("/apps/:id/deploy", handler.ManualDeployAppHertz)
+	api.POST("/apps/:id/rollback", handler.RollbackAppHertz) // 003 FR-044
 	api.GET("/history", handler.ListHistoryHertz)
 	api.POST("/history/:id/retry", handler.RetryHistoryJobHertz)
 	api.POST("/jobs/:job_id/cancel", handler.CancelJobHertz)

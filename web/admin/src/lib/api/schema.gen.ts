@@ -216,6 +216,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/apps/{appId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003: rollback ke previous atau tag yang pernah sukses di app ini (scope deploy; FR-044). Job trigger=rollback lewat health gate; sumber binary dari cache rilis bila sha256-nya cocok, kalau tidak diunduh ulang dan harus cocok dengan sha256 yang tercatat (FR-045). Target yang tidak pernah sukses / sedang terpasang = 400 rollback_target_invalid. */
+        post: operations["rollbackApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/apps/{appId}/cancel": {
         parameters: {
             query?: never;
@@ -1279,6 +1298,26 @@ export interface components {
         };
         /** @enum {string} */
         ProposalStatus: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
+        RollbackRequest: {
+            /** @description previous = tag sukses terbaru yang bukan installedTag; atau tag yang pernah sukses di app ini */
+            target: string;
+            /** @description Dicatat di audit (teks bebas dari pemanggil, tak tepercaya). */
+            reason: string;
+        };
+        RollbackAccepted: {
+            /** @enum {string} */
+            status: "queued";
+            /** @description Tag tujuan rollback. */
+            tag: string;
+            jobId: string;
+            /**
+             * @description cache = dari cache rilis lokal (tanpa jaringan); download = diunduh ulang dan dicocokkan dengan sha256 yang tercatat.
+             * @enum {string}
+             */
+            source: "cache" | "download";
+            statusUrl?: string;
+            waitUrl?: string;
+        };
         PreflightCheck: {
             /** @enum {string} */
             name: "app_enabled" | "queue_capacity" | "unit_present" | "unit_managed" | "run_as_user_exists" | "release_exists" | "artifact_present" | "artifact_size" | "digest_present" | "elf_magic" | "elf_arch" | "env_drift";
@@ -2100,6 +2139,62 @@ export interface operations {
                 };
             };
             /** @description idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain (003 FR-029a) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["QueueFull"];
+        };
+    };
+    rollbackApp: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Masuk antrean */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollbackAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description duplicate: rollback ke tag ini sudah antre/berjalan (activeJobId); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain */
             422: {
                 headers: {
                     [name: string]: unknown;
