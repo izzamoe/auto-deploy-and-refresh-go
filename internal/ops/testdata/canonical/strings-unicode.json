@@ -1,0 +1,11 @@
+{
+  "name": "strings-unicode",
+  "input": {
+    "ja": "日本語",
+    "emoji": "😀",
+    "accent": "café",
+    "sep": "a b"
+  },
+  "canonical": "{\"accent\":\"café\",\"emoji\":\"😀\",\"ja\":\"日本語\",\"sep\":\"a b\"}",
+  "sha256": "79de91e6f6c33cb73f5142a8baba183f2a33eee4793ee93931c1da09c5b307c7"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "empty-containers",
+  "input": {
+    "o": {},
+    "a": [],
+    "s": ""
+  },
+  "canonical": "{\"a\":[],\"o\":{},\"s\":\"\"}",
+  "sha256": "c127f9b3c6f4233b3976f8e2d54486ab15f9a46cfa50fc14ae6d0787d1ac2917"
+}

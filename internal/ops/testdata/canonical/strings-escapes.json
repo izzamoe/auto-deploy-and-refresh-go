@@ -1,0 +1,14 @@
+{
+  "name": "strings-escapes",
+  "input": {
+    "quote": "say \"hi\"",
+    "backslash": "a\\b",
+    "newline": "l1\nl2",
+    "tab": "a\tb",
+    "ctl": "bell\u0007end",
+    "slash": "a/b",
+    "html": "<a href=\"x\">&</a>"
+  },
+  "canonical": "{\"backslash\":\"a\\\\b\",\"ctl\":\"bell\\u0007end\",\"html\":\"<a href=\\\"x\\\">&</a>\",\"newline\":\"l1\\nl2\",\"quote\":\"say \\\"hi\\\"\",\"slash\":\"a/b\",\"tab\":\"a\\tb\"}",
+  "sha256": "4f0f95c828915f302e4d9acb663f91878ee4b229aad8603f462e436e839cb776"
+}

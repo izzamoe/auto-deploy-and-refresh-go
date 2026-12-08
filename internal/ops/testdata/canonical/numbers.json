@@ -1,0 +1,13 @@
+{
+  "name": "numbers",
+  "input": {
+    "int": 42,
+    "neg": -7,
+    "zero": 0,
+    "half": 0.5,
+    "small": 0.001,
+    "big": 9007199254740993
+  },
+  "canonical": "{\"big\":9007199254740993,\"half\":0.5,\"int\":42,\"neg\":-7,\"small\":0.001,\"zero\":0}",
+  "sha256": "b4091b94ec7faf2df2d26a6603a9a8c5eaea46c260eb453d14fdb2766223568d"
+}
