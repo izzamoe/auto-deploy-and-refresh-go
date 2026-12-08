@@ -509,6 +509,14 @@ happily swallow a connection error and let the job go green.
 | `GITHUB_TOKEN` | empty | Raises the GitHub API rate limit and enables private-repository artifact downloads. Can also be stored in the database from the admin UI. |
 | `ARTIFACT_WAIT_SEC` | `120` | How long a deploy started by the webhook waits for the release asset when the release exists but the asset is not uploaded yet (the publish race of CI): it asks again every 20 s and then fails with `artifact_not_found`. `0` turns the wait off; a negative or non-numeric value fails startup. A release that does not exist, manual deploys and retries never wait. |
 | `SELF_SERVICE_NAME` | `auto-deploy.service` | This service's own systemd unit, read by the admin log viewer. |
+| `JOB_WAIT_MAX_HOLD` | `25s` | How long one `GET /admin/api/v1/jobs/{jobId}/wait` request is held open before it answers with the job's current state (the client asks again). A Go duration such as `25s`; a value above `40s` is capped at `40s` because the server's write timeout is 45 s; zero, negative or unparsable fails startup. |
+| `JOB_WAIT_PER_CREDENTIAL` | `4` | Concurrent job waits one credential (a session user or an API token) may hold. One more is answered `429` with `Retry-After: 5`. A positive integer or startup fails. |
+| `JOB_WAIT_GLOBAL` | `32` | Concurrent job waits the whole server holds; beyond it `429` as above. A positive integer or startup fails. |
+| `AUDIT_RETENTION_DAYS` | `90` | Age in days after which rows of the audit log (`GET /admin/api/v1/audit`) are deleted; a sweep runs at start and then hourly. A positive integer or startup fails. |
+| `LEGACY_TOKEN_CREATE` | `true` | While `true`, creating an API token without `scopes` still makes a full-access (`legacy_full`) token, as in v1.18.0. Set `false` to require scopes and app ids for every new token: a request without them is answered `400` with the field code `scopes_required`. Tokens that already exist are not changed. Accepts `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`; anything else fails startup. |
+| `APP_ENV_DIR` | `/etc/auto-deploy/env` | Directory of the per-app environment files. The generated unit of an app that has environment variables carries `EnvironmentFile=<dir>/<unit name without .service>.env` instead of inline `Environment=` lines, so the values are not visible in the unit file or in `systemctl cat`. Each file is mode 0600 and the directory 0700; the file is written when the app's unit or configuration is applied and removed when the app has no variable left. Must be an absolute path or startup fails. |
+| `RELEASE_CACHE_PER_APP` | `3` | Validated binaries of the last N releases of every app kept on disk (next to the database) so a rollback works without GitHub; the installed one is never evicted; `0` turns the cache off; a negative or non-numeric value fails startup. |
+| `SERVICE_WATCH_INTERVAL` | `5s` | Round interval of the shared systemd watcher behind the realtime service status; a duration or whole seconds, kept within 2 s..60 s. An invalid value is logged and the default is used. |
 
 ## Bootstrap-only variables
 
@@ -586,6 +594,32 @@ request says `Accept: text/markdown`.
   also a session): the release notes embedded in the binary, newest version first, `limit` 1-100
   (default 20) and `cursor` from `nextCursor`. The entry of the installed version has
   `current: true`; an unreleased version has `date: null`. Each item is plain text.
+
+## Without MCP: the REST wait and the command line
+
+- `GET /admin/api/v1/jobs/{jobId}/wait?timeout=<seconds>` holds the request until the job
+  finishes or the server's hold time ends, then answers the job's current state: ask again until
+  it is terminal. The hold time is 25 s by default (`JOB_WAIT_MAX_HOLD`, at most 40 s). A
+  credential may hold 4 waits at once and the server 32 (`JOB_WAIT_PER_CREDENTIAL`,
+  `JOB_WAIT_GLOBAL`); one more is answered `429` with `Retry-After: 5`.
+- `auto-deploy ctl <command>` is the same server binary used as a non-interactive client: `context`,
+  `apps`, `deploy`, `preflight`, `job`, `logs`, `diagnose`, `rollback`, `propose`, `proposal`.
+  The token comes from `AUTODEPLOY_TOKEN` or `--token-file`, never from the command line; the
+  server from `AUTODEPLOY_URL` or `--url`. `--json` gives stable output and `--wait` follows a job
+  to its end. Run `auto-deploy ctl` without arguments for the exit codes.
+
+## What the owner configures
+
+These are server settings the agent cannot change; they explain the behaviour it sees.
+
+- `LEGACY_TOKEN_CREATE` (default `true`): while on, the owner can still create a full-access
+  token without scopes. Such a token is refused on `/mcp` and cannot be narrowed; ask for a
+  scoped one. With `false` every new token needs scopes.
+- `AUDIT_RETENTION_DAYS` (default 90): how far back `GET /admin/api/v1/audit` and the
+  `audit:read` scope reach.
+- `APP_ENV_DIR` (default `/etc/auto-deploy/env`): where the env files of the apps are written. A
+  deployed unit reads its variables through `EnvironmentFile=`, so they do not appear in the unit
+  file. The values of secret variables are never returned to a scoped token (`value: null`).
 
 ## Tools
 

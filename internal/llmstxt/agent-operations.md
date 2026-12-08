@@ -25,6 +25,32 @@ request says `Accept: text/markdown`.
   (default 20) and `cursor` from `nextCursor`. The entry of the installed version has
   `current: true`; an unreleased version has `date: null`. Each item is plain text.
 
+## Without MCP: the REST wait and the command line
+
+- `GET /admin/api/v1/jobs/{jobId}/wait?timeout=<seconds>` holds the request until the job
+  finishes or the server's hold time ends, then answers the job's current state: ask again until
+  it is terminal. The hold time is 25 s by default (`JOB_WAIT_MAX_HOLD`, at most 40 s). A
+  credential may hold 4 waits at once and the server 32 (`JOB_WAIT_PER_CREDENTIAL`,
+  `JOB_WAIT_GLOBAL`); one more is answered `429` with `Retry-After: 5`.
+- `auto-deploy ctl <command>` is the same server binary used as a non-interactive client: `context`,
+  `apps`, `deploy`, `preflight`, `job`, `logs`, `diagnose`, `rollback`, `propose`, `proposal`.
+  The token comes from `AUTODEPLOY_TOKEN` or `--token-file`, never from the command line; the
+  server from `AUTODEPLOY_URL` or `--url`. `--json` gives stable output and `--wait` follows a job
+  to its end. Run `auto-deploy ctl` without arguments for the exit codes.
+
+## What the owner configures
+
+These are server settings the agent cannot change; they explain the behaviour it sees.
+
+- `LEGACY_TOKEN_CREATE` (default `true`): while on, the owner can still create a full-access
+  token without scopes. Such a token is refused on `/mcp` and cannot be narrowed; ask for a
+  scoped one. With `false` every new token needs scopes.
+- `AUDIT_RETENTION_DAYS` (default 90): how far back `GET /admin/api/v1/audit` and the
+  `audit:read` scope reach.
+- `APP_ENV_DIR` (default `/etc/auto-deploy/env`): where the env files of the apps are written. A
+  deployed unit reads its variables through `EnvironmentFile=`, so they do not appear in the unit
+  file. The values of secret variables are never returned to a scoped token (`value: null`).
+
 ## Tools
 
 The table is generated from the tool registry of the running server, so it lists exactly what
