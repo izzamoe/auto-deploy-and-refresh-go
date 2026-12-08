@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "App name (preferred) or appId."
+    },
+    "envSet": {
+      "type": "object",
+      "maxProperties": 100,
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 8192
+      },
+      "description": "Non-secret variables to set. A secret variable needs a proposal."
+    },
+    "envUnset": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "args": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "maxLength": 4096
+      }
+    },
+    "apply": {
+      "type": "boolean",
+      "default": false,
+      "description": "Apply atomically with a restart and a health check."
+    },
+    "dryRun": {
+      "type": "boolean",
+      "default": false
+    },
+    "timeoutSec": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 600,
+      "default": 300,
+      "description": "Seconds to wait for the job; the call returns terminal:false when it is still running."
+    }
+  },
+  "required": [
+    "app"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "App name (preferred) or appId."
+    },
+    "tag": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Release tag."
+    },
+    "timeoutSec": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 600,
+      "default": 300,
+      "description": "Seconds to wait for the job; the call returns terminal:false when it is still running."
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Makes a retry of this call safe."
+    },
+    "preflight": {
+      "type": "boolean",
+      "default": true,
+      "description": "Run the preflight first and return its failure instead of queueing."
+    }
+  },
+  "required": [
+    "app",
+    "tag"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "jobId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "waitSec": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 600,
+      "default": 0,
+      "description": "Wait up to this many seconds for the job to finish."
+    },
+    "detail": {
+      "type": "string",
+      "enum": [
+        "concise",
+        "detailed"
+      ],
+      "description": "concise (default) or detailed."
+    }
+  },
+  "required": [
+    "jobId"
+  ]
+}

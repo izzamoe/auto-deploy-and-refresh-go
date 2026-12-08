@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "App name (preferred) or appId."
+    },
+    "source": {
+      "type": "string",
+      "enum": [
+        "service",
+        "job"
+      ],
+      "default": "service"
+    },
+    "jobId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "default": 100
+    },
+    "since": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 64,
+      "description": "RFC 3339 time."
+    },
+    "grep": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Literal text, not a regular expression."
+    }
+  },
+  "required": [
+    "app"
+  ]
+}

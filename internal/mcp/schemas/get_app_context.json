@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "App name (preferred) or appId."
+    },
+    "detail": {
+      "type": "string",
+      "enum": [
+        "concise",
+        "detailed"
+      ],
+      "description": "concise (default) or detailed."
+    }
+  },
+  "required": [
+    "app"
+  ]
+}
