@@ -1,5 +1,5 @@
 // Sections of the admin (sidebar, bottom bar and the "More" dialog share them).
-import { ClipboardCheck, GitBranch, History, LayoutGrid, Rocket, ScrollText, Send, ShieldCheck, UserCog } from "lucide-react";
+import { ClipboardCheck, GitBranch, History, LayoutGrid, Rocket, ScrollText, Send, ShieldCheck, Tag, UserCog } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { MessageKey } from "@/i18n";
 
@@ -26,6 +26,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   // 003 T078 (FR-033): the owner decides on the proposals of agents here. No badge in the shared
   // layout (bundle budget); Telegram tells the owner when something is waiting.
   { href: "/approvals/", label: "nav.approvals", icon: ClipboardCheck, match: (p) => p.startsWith("/approvals") },
+  // Addendum 003-C (FR-C03): the release notes of the running build; appended last.
+  { href: "/changelog/", label: "nav.changelog", icon: Tag, match: (p) => p.startsWith("/changelog") },
 ];
 
 /** A row of the "More" dialog. */
