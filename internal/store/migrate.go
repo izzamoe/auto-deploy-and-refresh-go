@@ -22,6 +22,7 @@ type migration struct {
 var migrations = []migration{
 	{version: 1, name: "additive hardening schema: sessions, api tokens, app/job columns", up: migrateV1Additive},
 	{version: 2, name: "agent-native phase 1: scoped tokens, env flags, audit log, idempotency, job failure codes", up: migrateV2AgentNative},
+	{version: 3, name: "agent-native phase 2: proposals, config versions, release cache, agent feedback", up: migrateV3AgentNative},
 }
 
 // v2Columns are the 003 phase-1 columns (data-model §1.1, §1.5). Same rule as v1:
@@ -54,6 +55,81 @@ var v2Statements = []string{
 		PRIMARY KEY (scope_key, idem_key)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_idempotency_created ON idempotency_keys(created_at)`,
+}
+
+// v3Statements are the 003 phase-2 tables and indexes (data-model §1.6-§1.9). All new:
+// nothing existing is altered, so the earlier binaries keep working on the database.
+var v3Statements = []string{
+	proposalsDDL,
+	`CREATE INDEX IF NOT EXISTS idx_proposals_status ON proposals(status, expires_at)`,
+	`CREATE INDEX IF NOT EXISTS idx_proposals_app ON proposals(app_id, created_at)`,
+	appConfigVersionsDDL,
+	`CREATE INDEX IF NOT EXISTS idx_app_config_versions_app ON app_config_versions(app_id, id)`,
+	releaseCacheDDL,
+	agentFeedbackDDL,
+}
+
+const (
+	proposalsDDL = `CREATE TABLE IF NOT EXISTS proposals (
+		id                TEXT PRIMARY KEY,
+		action            TEXT NOT NULL,
+		app_id            TEXT NOT NULL DEFAULT '',
+		params_json       TEXT NOT NULL,
+		secret_payload    TEXT NOT NULL DEFAULT '',
+		reason            TEXT NOT NULL DEFAULT '',
+		action_hash       TEXT NOT NULL,
+		state_fingerprint TEXT NOT NULL,
+		class             TEXT NOT NULL,
+		status            TEXT NOT NULL DEFAULT 'pending',
+		created_by_token  TEXT NOT NULL,
+		created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		expires_at        DATETIME NOT NULL,
+		decided_by_user   TEXT NOT NULL DEFAULT '',
+		decided_at        DATETIME,
+		reauth_at         DATETIME,
+		executed_at       DATETIME,
+		result_json       TEXT NOT NULL DEFAULT '',
+		failure_code      TEXT NOT NULL DEFAULT ''
+	)`
+	appConfigVersionsDDL = `CREATE TABLE IF NOT EXISTS app_config_versions (
+		id          INTEGER PRIMARY KEY AUTOINCREMENT,
+		app_id      TEXT NOT NULL,
+		created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		env_json    TEXT NOT NULL,
+		flags_json  TEXT NOT NULL,
+		args_json   TEXT NOT NULL,
+		unit_sha256 TEXT NOT NULL DEFAULT '',
+		source      TEXT NOT NULL,
+		job_id      TEXT NOT NULL DEFAULT ''
+	)`
+	releaseCacheDDL = `CREATE TABLE IF NOT EXISTS release_cache (
+		app_id       TEXT NOT NULL,
+		tag          TEXT NOT NULL,
+		sha256       TEXT NOT NULL,
+		size_bytes   INTEGER NOT NULL,
+		path         TEXT NOT NULL,
+		created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		last_used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (app_id, tag)
+	)`
+	agentFeedbackDDL = `CREATE TABLE IF NOT EXISTS agent_feedback (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		token_id   TEXT NOT NULL,
+		request_id TEXT NOT NULL DEFAULT '',
+		text       TEXT NOT NULL,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE (token_id, request_id)
+	)`
+)
+
+// migrateV3AgentNative creates the phase-2 tables.
+func migrateV3AgentNative(tx *sql.Tx) error {
+	for _, stmt := range v3Statements {
+		if _, err := tx.Exec(stmt); err != nil {
+			return fmt.Errorf("%w (statement: %.60s)", err, stmt)
+		}
+	}
+	return nil
 }
 
 // ensureColumns adds the v2 columns of one table that are still missing, with the
