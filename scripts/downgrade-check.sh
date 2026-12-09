@@ -8,7 +8,9 @@
 # Read-only on the repository: v1.18.0 is exported with `git archive` into a temporary directory
 # (no branch, tag or worktree is created). Everything runs on 127.0.0.1 with a random port, a
 # temporary database and a temporary APP_ENV_DIR; no secret value is printed. The tag can be
-# overridden for a fork (OLD_REF=<tag>), the default is v1.18.0.
+# overridden for a fork (OLD_REF=<tag>), the default is v1.18.0. The release-provider build that
+# live databases already run (migration v2, PR #4) is checked with OLD_REF=35bdbf6: the merged
+# binary migrates to v5 (003 phases 1-3 are v3, v4, v5) and that build must still start on it.
 set -euo pipefail
 
 OLD_REF="${OLD_REF:-v1.18.0}"
