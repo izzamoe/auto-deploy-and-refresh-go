@@ -827,6 +827,7 @@ func changedAppFields(before, after *store.App) string {
 	add("binaryPath", before.BinaryPath != after.BinaryPath)
 	add("serviceName", before.ServiceName != after.ServiceName)
 	add("githubRepo", before.GithubRepo != after.GithubRepo)
+	add("provider", store.NormalizeProvider(before.Provider) != store.NormalizeProvider(after.Provider))
 	add("artifactName", before.ArtifactName != after.ArtifactName)
 	add("enabled", before.Enabled != after.Enabled)
 	add("webhookSecret", before.WebhookSecretHash != after.WebhookSecretHash)

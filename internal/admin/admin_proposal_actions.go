@@ -197,6 +197,8 @@ type appCreateParams struct {
 	HealthURL     *string  `json:"healthUrl,omitempty"`
 	RequireDigest *bool    `json:"requireDigest,omitempty"`
 	Args          []string `json:"args,omitempty"`
+	// Provider is the release provider (PR #4): github (default) or gitlab.
+	Provider string `json:"provider,omitempty"`
 }
 
 func (a *appCreateAction) Name() string        { return "app.create" }
@@ -205,7 +207,7 @@ func (a *appCreateAction) ResultEvent() string { return auth.EventAppCreated }
 func (p appCreateParams) request() adminAPIAppRequest {
 	return adminAPIAppRequest{Name: p.Name, BinaryPath: p.BinaryPath, ServiceName: p.ServiceName, GithubRepo: p.GithubRepo,
 		ArtifactName: p.ArtifactName, RunAsUser: p.RunAsUser, Hardening: p.Hardening, HealthURL: p.HealthURL,
-		RequireDigest: p.RequireDigest, Args: p.Args}
+		RequireDigest: p.RequireDigest, Args: p.Args, Provider: p.Provider}
 }
 
 func (a *appCreateAction) Prepare(in ops.PrepareInput) (*ops.Prepared, error) {
@@ -217,9 +219,10 @@ func (a *appCreateAction) Prepare(in ops.PrepareInput) (*ops.Prepared, error) {
 		return nil, err
 	}
 	body := p.request()
-	errs := validateAdminAPIAppRequest(body, false, store.ProviderGitHub)
+	provider := store.NormalizeProvider(p.Provider)
+	errs := validateAdminAPIAppRequest(body, false, provider)
 	errs = append(errs, validateAdminAPIAppConfig(body)...)
-	errs = append(errs, validateAdminAPIAppSettings(body, store.ProviderGitHub)...)
+	errs = append(errs, validateAdminAPIAppSettings(body, provider)...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}
@@ -272,7 +275,8 @@ func (a *appCreateAction) Run(in ops.RunInput) (*ops.ActionResult, error) {
 	}
 	created, err := a.h.store.CreateWithConfig(store.CreateAppInput{
 		Name: body.Name, Secret: secret, BinaryPath: body.BinaryPath, ServiceName: body.ServiceName,
-		GithubRepo: body.GithubRepo, ArtifactName: body.ArtifactName, Args: body.Args, Settings: createSettings(body, store.ProviderGitHub), Provider: store.ProviderGitHub,
+		GithubRepo: body.GithubRepo, ArtifactName: body.ArtifactName, Args: body.Args,
+		Settings: createSettings(body, store.NormalizeProvider(p.Provider)), Provider: store.NormalizeProvider(p.Provider),
 	})
 	switch {
 	case errors.Is(err, store.ErrInvalidAppInput), errors.Is(err, store.ErrInvalidAppConfig):
@@ -385,6 +389,8 @@ type appUpdateParams struct {
 	Hardening     *bool   `json:"hardening,omitempty"`
 	HealthURL     *string `json:"healthUrl,omitempty"`
 	RequireDigest *bool   `json:"requireDigest,omitempty"`
+	// Provider switches the release provider (PR #4); absent = the stored one.
+	Provider *string `json:"provider,omitempty"`
 }
 
 func (a *appUpdateAction) Name() string        { return "app.update_sensitive" }
@@ -409,7 +415,16 @@ func (p appUpdateParams) merged(cur *store.App) adminAPIAppRequest {
 	if p.ArtifactName != nil {
 		req.ArtifactName = *p.ArtifactName
 	}
+	req.Provider = p.provider(cur)
 	return req
+}
+
+// provider is the provider the update leaves the app with: the proposed one, else the stored one.
+func (p appUpdateParams) provider(cur *store.App) string {
+	if p.Provider != nil {
+		return *p.Provider // validated as given (an unknown value is refused, not defaulted)
+	}
+	return store.NormalizeProvider(cur.Provider)
 }
 
 // classOf: the highest class (password) when the change runs the app as root, drops hardening,
@@ -417,7 +432,8 @@ func (p appUpdateParams) merged(cur *store.App) adminAPIAppRequest {
 func (p appUpdateParams) classOf(cur *store.App) string {
 	root := p.RunAsUser != nil && (*p.RunAsUser == "" || *p.RunAsUser == "root")
 	unhardened := p.Hardening != nil && !*p.Hardening
-	moved := (p.BinaryPath != nil && *p.BinaryPath != cur.BinaryPath) || (p.GithubRepo != nil && *p.GithubRepo != cur.GithubRepo)
+	moved := (p.BinaryPath != nil && *p.BinaryPath != cur.BinaryPath) || (p.GithubRepo != nil && *p.GithubRepo != cur.GithubRepo) ||
+		(p.Provider != nil && store.NormalizeProvider(*p.Provider) != store.NormalizeProvider(cur.Provider)) // PR #4: another source
 	if root || unhardened || moved {
 		return store.ProposalClassHighest
 	}
@@ -444,8 +460,8 @@ func (a *appUpdateAction) Prepare(in ops.PrepareInput) (*ops.Prepared, error) {
 		return nil, ops.ErrNotFound
 	}
 	body := p.merged(cur)
-	errs := validateAdminAPIAppRequest(body, false, store.NormalizeProvider(cur.Provider))
-	errs = append(errs, validateAdminAPIAppSettings(body, store.NormalizeProvider(cur.Provider))...)
+	errs := validateAdminAPIAppRequest(body, false, body.Provider)
+	errs = append(errs, validateAdminAPIAppSettings(body, body.Provider)...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}
@@ -460,6 +476,7 @@ func (a *appUpdateAction) Describe(appID string, params map[string]any) (string,
 		return "Change app settings", diffOfParams(params)
 	}
 	before := map[string]string{"name": cur.Name, "binaryPath": cur.BinaryPath, "serviceName": cur.ServiceName, "githubRepo": cur.GithubRepo,
+		"provider":     store.NormalizeProvider(cur.Provider),
 		"artifactName": cur.ArtifactName, "runAsUser": cur.RunAsUser, "hardening": strconv.FormatBool(cur.Hardening),
 		"healthUrl": cur.HealthURL, "requireDigest": strconv.FormatBool(cur.RequireDigest)}
 	keys := make([]string, 0, len(params))
@@ -493,7 +510,7 @@ func (a *appUpdateAction) Run(in ops.RunInput) (*ops.ActionResult, error) {
 		return nil, &actionError{"not_found", ops.ErrNotFound}
 	}
 	body := p.merged(cur)
-	if err := a.h.updateApp(in.AppID, body, store.NormalizeProvider(cur.Provider), cur.Enabled); err != nil {
+	if err := a.h.updateApp(in.AppID, body, body.Provider, cur.Enabled); err != nil {
 		switch {
 		case errors.Is(err, store.ErrInvalidAppInput):
 			return nil, &actionError{"validation_failed", err}
@@ -503,6 +520,9 @@ func (a *appUpdateAction) Run(in ops.RunInput) (*ops.ActionResult, error) {
 		return nil, err
 	}
 	current := store.AppSettings{RunAsUser: cur.RunAsUser, Hardening: cur.Hardening, HealthURL: cur.HealthURL, RequireDigest: cur.RequireDigest}
+	if body.Provider == store.ProviderGitLab {
+		current.RequireDigest = false // GitLab publishes no digest (as PUT /apps/{id} on a switch)
+	}
 	if err := a.h.store.UpdateSettings(in.AppID, settingsFrom(body, current)); err != nil {
 		return nil, err
 	}

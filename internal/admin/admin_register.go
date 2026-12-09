@@ -29,7 +29,7 @@ func (a *appRegisterAction) ResultEvent() string { return auth.EventAppCreated }
 func registerRequest(p ops.RegisterParams) adminAPIAppRequest {
 	req := adminAPIAppRequest{Name: p.Name, BinaryPath: p.BinaryPath, ServiceName: p.ServiceName, GithubRepo: p.GithubRepo,
 		ArtifactName: p.ArtifactName, RunAsUser: p.RunAsUser, Hardening: p.Hardening, HealthURL: p.HealthURL,
-		RequireDigest: p.RequireDigest, Args: p.Args}
+		RequireDigest: p.RequireDigest, Args: p.Args, Provider: p.Provider}
 	for _, e := range p.Env {
 		req.EnvVars = append(req.EnvVars, adminAPIEnvVarRequest{Name: e.Name, Value: e.Value})
 	}
@@ -45,9 +45,10 @@ func (a *appRegisterAction) Prepare(in ops.PrepareInput) (*ops.Prepared, error) 
 		return nil, err
 	}
 	body := registerRequest(p)
-	errs := validateAdminAPIAppRequest(body, false, store.ProviderGitHub)
+	provider := store.NormalizeProvider(p.Provider)
+	errs := validateAdminAPIAppRequest(body, false, provider)
 	errs = append(errs, validateAdminAPIAppConfig(body)...)
-	errs = append(errs, validateAdminAPIAppSettings(body, store.ProviderGitHub)...)
+	errs = append(errs, validateAdminAPIAppSettings(body, provider)...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}

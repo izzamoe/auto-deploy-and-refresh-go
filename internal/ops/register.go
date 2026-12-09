@@ -38,6 +38,7 @@ type RegisterParams struct {
 	ServiceName   string            `json:"serviceName"`
 	BinaryPath    string            `json:"binaryPath"`
 	GithubRepo    string            `json:"githubRepo"`
+	Provider      string            `json:"provider,omitempty"` // PR #4: github (default) or gitlab
 	ArtifactName  string            `json:"artifactName,omitempty"`
 	RunAsUser     *string           `json:"runAsUser,omitempty"`
 	Hardening     *bool             `json:"hardening,omitempty"`
@@ -148,7 +149,8 @@ func (r *Register) Run(p RegisterParams) (*RegisterResult, error) {
 		settings.RequireDigest = *p.RequireDigest
 	}
 	in := store.CreateAppInput{Name: p.Name, Secret: secret, BinaryPath: p.BinaryPath, ServiceName: p.ServiceName,
-		GithubRepo: p.GithubRepo, ArtifactName: p.ArtifactName, Args: p.Args, Settings: &settings}
+		GithubRepo: p.GithubRepo, ArtifactName: p.ArtifactName, Args: p.Args, Settings: &settings,
+		Provider: store.NormalizeProvider(p.Provider)}
 	for _, e := range p.Env {
 		in.EnvVars = append(in.EnvVars, store.EnvVar{Name: e.Name, Value: e.Value})
 	}
@@ -167,5 +169,5 @@ func (r *Register) Run(p RegisterParams) (*RegisterResult, error) {
 		app = created
 	}
 	base := strings.TrimRight(r.cfg.PublicURL, "/")
-	return &RegisterResult{App: app, WebhookSecret: secret, WebhookURL: base + "/webhook", CISnippet: ciSnippet(base)}, nil
+	return &RegisterResult{App: app, WebhookSecret: secret, WebhookURL: base + "/webhook", CISnippet: ciSnippet(base, app.Provider)}, nil
 }

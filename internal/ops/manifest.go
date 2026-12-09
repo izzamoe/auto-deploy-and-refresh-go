@@ -143,6 +143,7 @@ func (s *Manifests) currentOf(a *store.App) (*manifest.Current, error) {
 		return nil, fmt.Errorf("manifest: read env flags: %w", err)
 	}
 	cur := &manifest.Current{AppID: a.ID, Name: a.Name, ServiceName: a.ServiceName, BinaryPath: a.BinaryPath, GithubRepo: a.GithubRepo,
+		Provider:     store.NormalizeProvider(a.Provider),
 		ArtifactName: a.ArtifactName, RunAsUser: a.RunAsUser, Hardening: a.Hardening, HealthURL: a.HealthURL, RequireDigest: a.RequireDigest,
 		Enabled: a.Enabled, StartupTimeoutSec: a.StartupTimeoutSec, SoakSec: a.SoakSec, Args: args}
 	for _, v := range vars {
@@ -353,6 +354,9 @@ func registerParams(m *manifest.Manifest) (json.RawMessage, error) {
 	if a.GithubRepo != nil {
 		put("githubRepo", *a.GithubRepo, true)
 	}
+	if a.Provider != nil {
+		put("provider", store.NormalizeProvider(*a.Provider), true)
+	}
 	if a.ArtifactName != nil {
 		put("artifactName", *a.ArtifactName, true)
 	}
@@ -386,7 +390,7 @@ func registerParams(m *manifest.Manifest) (json.RawMessage, error) {
 }
 
 // sensitivePaths are the changes manifest.apply_sensitive may carry.
-var sensitivePaths = map[string]bool{"app.serviceName": true, "app.binaryPath": true, "app.githubRepo": true,
+var sensitivePaths = map[string]bool{"app.serviceName": true, "app.binaryPath": true, "app.githubRepo": true, "app.provider": true,
 	"app.artifactName": true, "app.runAsUser": true, "app.hardening": true}
 
 // SensitivePath reports whether path may be part of a manifest.apply_sensitive proposal.
@@ -425,6 +429,7 @@ func valueErr(path, want string) error {
 // and the non-secret variables, each in one write.
 func (s *Manifests) applyChanges(app *store.App, changes []manifest.Change) error {
 	name, service, binary, repo, artifact, enabled := app.Name, app.ServiceName, app.BinaryPath, app.GithubRepo, app.ArtifactName, app.Enabled
+	provider := store.NormalizeProvider(app.Provider)
 	set := store.AppSettings{RunAsUser: app.RunAsUser, Hardening: app.Hardening, HealthURL: app.HealthURL, RequireDigest: app.RequireDigest}
 	pol := store.AppPolicy{StartupTimeoutSec: app.StartupTimeoutSec, SoakSec: app.SoakSec, StagingAppID: app.StagingAppID, RequireStagingPass: app.RequireStagingPass}
 	var coreChanged, setChanged, polChanged bool
@@ -470,6 +475,8 @@ func (s *Manifests) applyChanges(app *store.App, changes []manifest.Change) erro
 			err, coreChanged = str(c, &binary), true
 		case "app.githubRepo":
 			err, coreChanged = str(c, &repo), true
+		case "app.provider":
+			err, coreChanged = str(c, &provider), true
 		case "app.artifactName":
 			err, coreChanged = str(c, &artifact), true
 		case "app.enabled":
@@ -518,8 +525,13 @@ func (s *Manifests) applyChanges(app *store.App, changes []manifest.Change) erro
 		return err
 	}
 	if coreChanged {
-		if err := s.cfg.Apps.Update(app.ID, name, binary, service, repo, artifact, enabled); err != nil {
+		// UpdateApp validates the repo path for the provider the app ends with (PR #4).
+		if err := s.cfg.Apps.UpdateApp(app.ID, store.AppUpdate{Name: name, BinaryPath: binary, ServiceName: service,
+			GithubRepo: repo, ArtifactName: artifact, Provider: provider, Enabled: enabled}); err != nil {
 			return wrap(err)
+		}
+		if provider == store.ProviderGitLab && store.NormalizeProvider(app.Provider) != store.ProviderGitLab && set.RequireDigest {
+			set.RequireDigest, setChanged = false, true // GitLab publishes no digest (as PUT /apps/{id})
 		}
 	}
 	if setChanged {

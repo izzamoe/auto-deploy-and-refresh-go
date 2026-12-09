@@ -13,7 +13,8 @@
 //	  name: web-api           # the app is found by id or name; a new app needs the name
 //	  serviceName: web-api.service
 //	  binaryPath: /opt/web-api/web-api
-//	  githubRepo: owner/repo
+//	  githubRepo: owner/repo   # the repo path: group[/subgroup...]/project for gitlab
+//	  provider: github        # optional: github (default for a new app) or gitlab; absent = unchanged
 //	  artifactName: web-api-linux
 //	  runAsUser: svc-web
 //	  hardening: true
@@ -90,6 +91,7 @@ type AppSpec struct {
 	ServiceName       *string    `yaml:"serviceName"`
 	BinaryPath        *string    `yaml:"binaryPath"`
 	GithubRepo        *string    `yaml:"githubRepo"`
+	Provider          *string    `yaml:"provider"` // PR #4: github (default) or gitlab
 	ArtifactName      *string    `yaml:"artifactName"`
 	RunAsUser         *string    `yaml:"runAsUser"`
 	Hardening         *bool      `yaml:"hardening"`
@@ -113,7 +115,7 @@ type EnvItem struct {
 }
 
 var (
-	appKeys  = []string{"id", "name", "serviceName", "binaryPath", "githubRepo", "artifactName", "runAsUser", "hardening", "healthUrl", "requireDigest", "enabled", "startupTimeoutSec", "soakSec", "args", "env"}
+	appKeys  = []string{"id", "name", "serviceName", "binaryPath", "githubRepo", "provider", "artifactName", "runAsUser", "hardening", "healthUrl", "requireDigest", "enabled", "startupTimeoutSec", "soakSec", "args", "env"}
 	envKeys  = []string{"name", "value", "secret"}
 	rootKeys = []string{"version", "app"}
 	lineRe   = regexp.MustCompile(`line (\d+)`)
@@ -294,12 +296,24 @@ func validate(m *Manifest) []Error {
 		return *p
 	}
 	a := m.App
-	for _, fe := range deploy.ValidateAppInput(deploy.AppInput{
+	in := deploy.AppInput{
+		Provider:   str(a.Provider),
 		BinaryPath: str(a.BinaryPath), ServiceName: str(a.ServiceName), GithubRepo: str(a.GithubRepo),
 		ArtifactName: str(a.ArtifactName), RunAsUser: str(a.RunAsUser), HealthURL: str(a.HealthURL),
-	}) {
+	}
+	if a.Provider == nil {
+		// The provider of an existing app is not known here: the repo path is checked against
+		// it by Plan. A path that fits no provider at all is refused right away.
+		in.GithubRepo = ""
+		if repo := str(a.GithubRepo); repo != "" && deploy.ValidateGithubRepo(repo) != nil && deploy.ValidateGitLabProject(repo) != nil {
+			add("app.githubRepo", CodeValidationFailed, "must look like owner/repo (GitHub) or group[/subgroup...]/project (GitLab)")
+		}
+	}
+	for _, fe := range deploy.ValidateAppInput(in) {
 		value := ""
 		switch fe.Field {
+		case "provider":
+			value = str(a.Provider)
 		case "binaryPath":
 			value = str(a.BinaryPath)
 		case "serviceName":

@@ -7,6 +7,9 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+
+	"github.com/izzamoe/auto-deploy/internal/deploy"
+	"github.com/izzamoe/auto-deploy/internal/store"
 )
 
 // Classes of a change (contracts ManifestChange.class).
@@ -22,11 +25,14 @@ const SecretPlaceholder = "(secret)"
 // Current is the stored state of an app, as much of it as a manifest can describe. The caller
 // (internal/ops) builds it from the stores; the value of a secret variable is never put in it.
 type Current struct {
-	AppID             string
-	Name              string
-	ServiceName       string
-	BinaryPath        string
-	GithubRepo        string
+	AppID       string
+	Name        string
+	ServiceName string
+	BinaryPath  string
+	GithubRepo  string
+	// Provider is the stored release provider; "" and "github" are the same (omitted from the
+	// fingerprint, so a GitHub app keeps the fingerprint it had before the provider existed).
+	Provider          string `json:",omitempty"`
 	ArtifactName      string
 	RunAsUser         string
 	Hardening         bool
@@ -77,6 +83,7 @@ func Plan(m *Manifest, cur *Current) Result {
 	} else {
 		r.Errors = append(r.Errors, missingForNewApp(m)...)
 	}
+	r.Errors = append(r.Errors, providerErrors(m, cur)...)
 	if len(r.Errors) > 0 {
 		return r
 	}
@@ -133,6 +140,9 @@ func planNew(m *Manifest) []Change {
 		out = append(out, Change{Path: path, From: nil, To: to, Class: ClassRequiresApproval})
 	}
 	add("app.name", a.Name)
+	if a.Provider != nil {
+		add("app.provider", store.NormalizeProvider(*a.Provider))
+	}
 	if a.ServiceName != nil {
 		add("app.serviceName", *a.ServiceName)
 	}
@@ -198,6 +208,12 @@ func planExisting(m *Manifest, cur *Current) []Change {
 	str("app.serviceName", a.ServiceName, cur.ServiceName, ClassRequiresApproval)
 	str("app.binaryPath", a.BinaryPath, cur.BinaryPath, ClassRequiresApproval)
 	str("app.githubRepo", a.GithubRepo, cur.GithubRepo, ClassRequiresApproval)
+	if a.Provider != nil {
+		// PR #4: where the binary comes from, as sensitive as the repo path.
+		if want, have := store.NormalizeProvider(*a.Provider), store.NormalizeProvider(cur.Provider); want != have {
+			add("app.provider", have, want, ClassRequiresApproval)
+		}
+	}
 	str("app.artifactName", a.ArtifactName, cur.ArtifactName, ClassRequiresApproval)
 	str("app.runAsUser", a.RunAsUser, cur.RunAsUser, ClassRequiresApproval)
 	str("app.healthUrl", a.HealthURL, cur.HealthURL, ClassSafe)
@@ -276,6 +292,9 @@ func Fingerprint(cur *Current) string {
 		return hex.EncodeToString(sum[:])
 	}
 	c := *cur
+	if store.NormalizeProvider(c.Provider) == store.ProviderGitHub {
+		c.Provider = "" // omitted: the fingerprint of a GitHub app is the one it had before PR #4
+	}
 	c.Env = make([]EnvState, len(cur.Env))
 	copy(c.Env, cur.Env)
 	for i := range c.Env {
@@ -287,4 +306,41 @@ func Fingerprint(cur *Current) string {
 	raw, _ := json.Marshal(c)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+// providerErrors checks what depends on the app's effective release provider (PR #4): the manifest's
+// provider, else the stored one, else github for a new app. The repo path must fit it (Parse could
+// not check a path given without a provider), a switch keeps the stored path only if it fits the
+// new provider, and a GitLab app cannot require a digest: GitLab releases publish none.
+func providerErrors(m *Manifest, cur *Current) []Error {
+	a := m.App
+	provider := store.ProviderGitHub
+	if cur != nil {
+		provider = store.NormalizeProvider(cur.Provider)
+	}
+	if a.Provider != nil {
+		provider = store.NormalizeProvider(*a.Provider)
+	}
+	var errs []Error
+	repo := ""
+	switch {
+	case a.GithubRepo != nil && a.Provider == nil:
+		repo = *a.GithubRepo
+	case a.GithubRepo == nil && a.Provider != nil && cur != nil:
+		repo = cur.GithubRepo
+	}
+	if repo != "" {
+		if err := deploy.ValidateRepo(provider, repo); err != nil {
+			errs = append(errs, Error{Field: "app.githubRepo", Code: CodeValidationFailed, Message: safeMessage(err.Error(), repo)})
+		}
+	}
+	requireDigest := cur != nil && cur.RequireDigest
+	if a.RequireDigest != nil {
+		requireDigest = *a.RequireDigest
+	}
+	if provider == store.ProviderGitLab && requireDigest {
+		errs = append(errs, Error{Field: "app.requireDigest", Code: CodeValidationFailed,
+			Message: "GitLab releases publish no artifact digest; requireDigest must be false for provider gitlab"})
+	}
+	return errs
 }

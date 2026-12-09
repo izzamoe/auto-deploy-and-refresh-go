@@ -363,7 +363,7 @@ func (c *Context) App(ctx context.Context, appID string, caller Caller, detailed
 	if out.Build.RustTarget != "" {
 		out.Build.BuildCommand = "cargo build --release --target " + out.Build.RustTarget
 	}
-	out.CISnippet = ciSnippet(base)
+	out.CISnippet = ciSnippet(base, a.Provider)
 	if detailed && c.cfg.CacheBytes != nil {
 		out.CacheBytes = ptr(c.cfg.CacheBytes(appID))
 	}
@@ -372,14 +372,20 @@ func (c *Context) App(ctx context.Context, appID string, caller Caller, detailed
 
 // ciSnippet is the CI recipe that deploys and then waits for the job (contracts/deploy-token-jobs.md
 // §5). It names DEPLOY_URL and DEPLOY_TOKEN as variables of the CI; it never carries the secret.
-func ciSnippet(base string) string {
+func ciSnippet(base, provider string) string {
 	url := "$DEPLOY_URL"
 	if base != "" {
 		url = base
 	}
-	return strings.ReplaceAll(`resp=$(curl -fsS -X POST "URL/webhook" \
+	// The Idempotency-Key must be unique per pipeline run of the app's CI: GitHub Actions and
+	// GitLab CI name the run differently (an empty key would make every run a replay of the first).
+	runKey := "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+	if store.NormalizeProvider(provider) == store.ProviderGitLab {
+		runKey = "$CI_PIPELINE_ID-$CI_JOB_ID"
+	}
+	return strings.NewReplacer("URL", url, "RUNKEY", runKey).Replace(`resp=$(curl -fsS -X POST "URL/webhook" \
   -H "Authorization: Bearer $DEPLOY_TOKEN" -H "Content-Type: application/json" \
-  -H "Idempotency-Key: $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+  -H "Idempotency-Key: RUNKEY" \
   -d "{\"tag\":\"$TAG\"}")
 job=$(jq -r .jobId <<<"$resp")
 deadline=$((SECONDS+900))
@@ -391,5 +397,5 @@ while :; do
 done
 echo "$st" | jq .
 [ "$(jq -r .status <<<"$st")" = succeeded ] || { echo "deploy failed: $(jq -r .failureCode <<<"$st")"; exit 1; }
-`, "URL", url)
+`)
 }

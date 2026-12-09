@@ -125,7 +125,13 @@ owner, never rolled back by the server.
    `planId` valid for 30 minutes. Nothing changes.
 2. `autodeploy_apply_manifest` applies the plan once, only if the app is as it was when planned.
    The safe changes happen now; the sensitive ones (binary path, service name, repository,
-   run-as user, hardening off, a new app) become one proposal for the owner.
+   release provider, run-as user, hardening off, a new app) become one proposal for the owner.
+
+`provider: github|gitlab` is optional (absent = unchanged; a new app without it is a GitHub app).
+`githubRepo` is checked for the app's provider: `owner/repo` for GitHub, the project path
+`group[/subgroup...]/project` for GitLab. A GitLab app cannot set `requireDigest: true` (GitLab
+releases publish no digest). The proposals `app.create`, `app.register` and
+`app.update_sensitive` take the same `provider` param; switching it is a `highest` change.
 
 A manifest never contains a secret value (`secret_in_manifest`): a secret variable is only named
 and gets its value from the owner through `env.secret_set`.

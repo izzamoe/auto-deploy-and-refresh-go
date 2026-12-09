@@ -243,6 +243,8 @@ func asUpdate(ch map[string]any) appUpdateParams {
 			p.BinaryPath = str(v.(string))
 		case "app.githubRepo":
 			p.GithubRepo = str(v.(string))
+		case "app.provider":
+			p.Provider = str(v.(string))
 		case "app.artifactName":
 			p.ArtifactName = str(v.(string))
 		case "app.runAsUser":
@@ -273,8 +275,8 @@ func (a *manifestSensitiveAction) Prepare(in ops.PrepareInput) (*ops.Prepared, e
 	}
 	upd := asUpdate(changes)
 	body := upd.merged(cur)
-	errs := validateAdminAPIAppRequest(body, false, store.NormalizeProvider(cur.Provider))
-	errs = append(errs, validateAdminAPIAppSettings(body, store.NormalizeProvider(cur.Provider))...)
+	errs := validateAdminAPIAppRequest(body, false, body.Provider)
+	errs = append(errs, validateAdminAPIAppSettings(body, body.Provider)...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}
@@ -291,6 +293,7 @@ func (a *manifestSensitiveAction) Describe(appID string, params map[string]any) 
 		return "Apply a manifest change", diffOfParams(changes)
 	}
 	before := map[string]string{"app.serviceName": cur.ServiceName, "app.binaryPath": cur.BinaryPath, "app.githubRepo": cur.GithubRepo,
+		"app.provider":     store.NormalizeProvider(cur.Provider),
 		"app.artifactName": cur.ArtifactName, "app.runAsUser": cur.RunAsUser, "app.hardening": fmt.Sprint(cur.Hardening)}
 	keys := make([]string, 0, len(changes))
 	for k := range changes {
