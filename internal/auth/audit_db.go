@@ -401,6 +401,8 @@ func routeEvent(method, template string) string {
 		return "service.control"
 	case "POST /github":
 		return "settings.github_changed"
+	case "PUT /settings/gitlab":
+		return "settings.gitlab_changed"
 	case "POST /telegram":
 		return "settings.telegram_changed"
 	case "POST /webhook":

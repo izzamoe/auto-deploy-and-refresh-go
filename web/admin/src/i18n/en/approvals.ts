@@ -31,6 +31,7 @@ export const enApprovals: Record<keyof typeof idApprovals, string> = {
   "approvals.action.env.secret_set": "Set secret variable",
   "approvals.action.env.secret_unset": "Remove secret variable",
   "approvals.action.github.config": "Change GitHub configuration",
+  "approvals.action.gitlab.config": "Change GitLab configuration",
   "approvals.action.telegram.config": "Change Telegram configuration",
   "approvals.action.manifest.apply_sensitive": "Apply sensitive manifest",
   "approvals.action.outgoing_webhook.config": "Change outgoing webhook",

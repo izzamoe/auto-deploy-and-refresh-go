@@ -99,15 +99,16 @@ told on Telegram when it is set up). The owner decides; the token cannot approve
 
 The actions: `app.create`, `app.register`, `app.delete`, `app.update_sensitive`,
 `service_unit.apply`, `service.stop`, `webhook_secret.rotate`, `env.secret_set`,
-`env.secret_unset`, `github.config`, `telegram.config`, `manifest.apply_sensitive`,
+`env.secret_unset`, `github.config`, `gitlab.config`, `telegram.config`, `manifest.apply_sensitive`,
 `outgoing_webhook.config`.
 
 1. `autodeploy_propose` with the action, its params and a reason. The reason is shown to the
    owner as an untrusted quote. A secret value in the params is never stored in the proposal: the
    owner sees only its fingerprint.
 2. The owner approves or rejects. The proposal's `class` says how much it takes: `highest` needs
-   the owner's password (creating, registering or deleting an app, replacing the GitHub token,
-   running an app as root or unhardened, pointing it at another binary or repository).
+   the owner's password (creating, registering or deleting an app, replacing the GitHub token or
+   the GitLab settings, running an app as root or unhardened, pointing it at another binary or
+   repository).
 3. The same token runs it with `autodeploy_execute_proposal`, **once**, within 30 minutes of the
    proposal and only while the thing it acts on is as it was when the owner approved
    (`proposal_stale` otherwise: propose again).

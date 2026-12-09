@@ -31,6 +31,7 @@ export const idApprovals = {
   "approvals.action.env.secret_set": "Atur variabel rahasia",
   "approvals.action.env.secret_unset": "Hapus variabel rahasia",
   "approvals.action.github.config": "Ubah konfigurasi GitHub",
+  "approvals.action.gitlab.config": "Ubah konfigurasi GitLab",
   "approvals.action.telegram.config": "Ubah konfigurasi Telegram",
   "approvals.action.manifest.apply_sensitive": "Terapkan manifest sensitif",
   "approvals.action.outgoing_webhook.config": "Ubah webhook keluar",

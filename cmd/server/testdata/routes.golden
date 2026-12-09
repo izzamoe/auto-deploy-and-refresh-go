@@ -51,6 +51,7 @@ GET /admin/api/v1/outgoing-webhooks
 GET /admin/api/v1/proposals
 GET /admin/api/v1/proposals/:proposal_id
 GET /admin/api/v1/session
+GET /admin/api/v1/settings/gitlab
 GET /admin/api/v1/stats
 GET /admin/api/v1/system/logs
 GET /admin/api/v1/telegram
@@ -125,3 +126,4 @@ PUT /admin/api/v1/*path
 PUT /admin/api/v1/apps/:id
 PUT /admin/api/v1/apps/:id/args
 PUT /admin/api/v1/apps/:id/env
+PUT /admin/api/v1/settings/gitlab

@@ -33,6 +33,7 @@ type ProposalActionDeps struct {
 	Env      *AppEnvHandler
 	Unit     *ServiceUnitAdminHandler
 	GitHub   *GitHubConfigHandler
+	GitLab   *GitLabConfigHandler // gitlab.config (PR #4 settings, same class as github.config)
 	Telegram *TelegramConfigHandler
 	Register *ops.Register // app.register (003 M)
 }
@@ -54,6 +55,9 @@ func NewProposalActions(d ProposalActionDeps) []ops.Action {
 	}
 	if d.GitHub != nil {
 		out = append(out, &githubConfigAction{d.GitHub})
+	}
+	if d.GitLab != nil {
+		out = append(out, &gitlabConfigAction{d.GitLab})
 	}
 	if d.Telegram != nil {
 		out = append(out, &telegramConfigAction{d.Telegram})

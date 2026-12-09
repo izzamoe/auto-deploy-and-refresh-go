@@ -146,7 +146,10 @@ var ScopeRegistry = map[string]RouteScope{
 	k("POST", v1+"/apps/:id/webhook-secret/rotate"): {Scope: ScopeDangerous, AppFrom: AppFromPath, Param: "id", Dangerous: true, ProposalAction: "webhook_secret.rotate"},
 	k("POST", v1+"/apps/:id/service-unit/apply"):    {Scope: ScopeDangerous, AppFrom: AppFromPath, Param: "id", Dangerous: true, ProposalAction: "service_unit.apply"},
 	k("POST", v1+"/github"):                         {Scope: ScopeDangerous, Dangerous: true, ProposalAction: "github.config"},
-	k("POST", v1+"/telegram"):                       {Scope: ScopeDangerous, Dangerous: true, ProposalAction: "telegram.config"},
+	// PR #4 GitLab settings: where GitLab apps are downloaded from and with which token, the
+	// same class as the GitHub settings.
+	k("PUT", v1+"/settings/gitlab"): {Scope: ScopeDangerous, Dangerous: true, ProposalAction: "gitlab.config"},
+	k("POST", v1+"/telegram"):       {Scope: ScopeDangerous, Dangerous: true, ProposalAction: "telegram.config"},
 	// Outgoing webhooks (003 P, FR-058): creating or deleting one sends the owner's events to a URL,
 	// so a scoped token proposes outgoing_webhook.config. The list is the owner's (LegacyOnlyRoutes).
 	k("POST", v1+"/outgoing-webhooks"):              {Scope: ScopeDangerous, Dangerous: true, ProposalAction: "outgoing_webhook.config"},
@@ -233,6 +236,7 @@ var LegacyOnlyRoutes = map[string]bool{
 	// Global settings are not about one app; the WS settings topic is session-only too
 	// (internal/events/topics.go). Their changes are dangerous actions (registry).
 	k("GET", v1+"/github"):            true,
+	k("GET", v1+"/settings/gitlab"):   true, // PR #4
 	k("GET", v1+"/telegram"):          true,
 	k("GET", v1+"/outgoing-webhooks"): true, // 003 P: the owner's URLs (a token may be in a query)
 }

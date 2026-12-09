@@ -1894,7 +1894,7 @@ components:
         body: { $ref: "#/components/schemas/ProposalCreateRequest" }
     ProposalAction:
       type: string
-      enum: [app.create, app.register, app.delete, app.update_sensitive, service_unit.apply, service.stop, webhook_secret.rotate, env.secret_set, env.secret_unset, github.config, telegram.config, manifest.apply_sensitive, outgoing_webhook.config]
+      enum: [app.create, app.register, app.delete, app.update_sensitive, service_unit.apply, service.stop, webhook_secret.rotate, env.secret_set, env.secret_unset, github.config, gitlab.config, telegram.config, manifest.apply_sensitive, outgoing_webhook.config]
     ProposalCreateRequest:
       type: object
       additionalProperties: false

@@ -1101,7 +1101,7 @@ export interface components {
             body: components["schemas"]["ProposalCreateRequest"];
         };
         /** @enum {string} */
-        ProposalAction: "app.create" | "app.register" | "app.delete" | "app.update_sensitive" | "service_unit.apply" | "service.stop" | "webhook_secret.rotate" | "env.secret_set" | "env.secret_unset" | "github.config" | "telegram.config" | "manifest.apply_sensitive" | "outgoing_webhook.config";
+        ProposalAction: "app.create" | "app.register" | "app.delete" | "app.update_sensitive" | "service_unit.apply" | "service.stop" | "webhook_secret.rotate" | "env.secret_set" | "env.secret_unset" | "github.config" | "gitlab.config" | "telegram.config" | "manifest.apply_sensitive" | "outgoing_webhook.config";
         ProposalCreateRequest: {
             action: components["schemas"]["ProposalAction"];
             appId?: string;

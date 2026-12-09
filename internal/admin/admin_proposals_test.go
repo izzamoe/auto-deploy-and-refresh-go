@@ -187,7 +187,7 @@ func dangerCases() []dangerCase {
 }
 
 var proposalActionEnum = []string{"app.create", "app.register", "app.delete", "app.update_sensitive", "service_unit.apply", "service.stop",
-	"webhook_secret.rotate", "env.secret_set", "env.secret_unset", "github.config", "telegram.config", "manifest.apply_sensitive", "outgoing_webhook.config"}
+	"webhook_secret.rotate", "env.secret_set", "env.secret_unset", "github.config", "gitlab.config", "telegram.config", "manifest.apply_sensitive", "outgoing_webhook.config"}
 
 // checkProposeWith verifies the body of proposeWith is a valid ProposalCreateRequest for
 // the action (additionalProperties false; action, params, reason required; reason 1..1000).
