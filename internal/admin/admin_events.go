@@ -270,6 +270,15 @@ func (h *AdminEventHub) serveEvents(w http.ResponseWriter, r *http.Request, sess
 	client := h.addClient()
 	defer h.removeClient(client)
 
+	// B12 / FR-025: a socket must not outlive its session (or, T089 CR-4, its API token).
+	// Re-check the credential periodically and on the in-process revocation signal. The
+	// subscription is taken BEFORE the first frame is written: a revoke that lands while
+	// the hello/snapshot go out is buffered in the (coalescing) channel and closes the
+	// socket with 4401 at once, instead of waiting for the periodic re-check.
+	cred := h.watchCredential(sess, tok)
+	defer cred.stop()
+	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
+
 	ctx := c.CloseRead(context.Background())
 	if !h.writeInitialEvents(ctx, c, sessionExpiresAt) {
 		return
@@ -277,12 +286,6 @@ func (h *AdminEventHub) serveEvents(w http.ResponseWriter, r *http.Request, sess
 
 	heartbeat := time.NewTicker(adminEventHeartbeatInterval)
 	defer heartbeat.Stop()
-
-	// B12 / FR-025: a socket must not outlive its session (or, T089 CR-4, its API token).
-	// Re-check the credential periodically and on the in-process revocation signal.
-	cred := h.watchCredential(sess, tok)
-	defer cred.stop()
-	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
 
 	for {
 		select {
@@ -867,6 +870,12 @@ func (h *AdminEventHub) serveV3(c *websocket.Conn, sess *eventSession, tok *even
 	defer h.bus.Unregister(vc.client)
 	defer vc.unholdAll() // runs on every way out: close, error, 4401/4408/4429
 
+	// The session (B12) or the API token (T089 CR-4) is watched from before the first
+	// frame: a revoke while the hello goes out must not be missed (see serveEvents).
+	cred := h.watchCredential(sess, tok)
+	defer cred.stop()
+	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
+
 	// hello.seq: a later sub with resume{epoch, seq: hello.seq} replays every state event
 	// published after this point (events-ws.v3.md section 5).
 	if !vc.writeFrame(adminEventTypeHello, adminEventHelloV3Payload{
@@ -909,11 +918,6 @@ func (h *AdminEventHub) serveV3(c *websocket.Conn, sess *eventSession, tok *even
 	// T089 CR-8: every heartbeat also pings the peer; no pong within adminEventPingTimeout
 	// closes the socket.
 	pingFailed := make(chan struct{}, 1)
-
-	// The session (B12) or the API token (T089 CR-4) is re-checked like on protocol 2.
-	cred := h.watchCredential(sess, tok)
-	defer cred.stop()
-	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
 
 	for {
 		select {

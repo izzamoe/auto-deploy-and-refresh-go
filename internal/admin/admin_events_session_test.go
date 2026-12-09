@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -143,6 +144,28 @@ func TestEvents_ClosesWith4401OnRevoke(t *testing.T) {
 	}
 	if code := expectClose(conn, 2*time.Second); code != 4401 {
 		t.Fatalf("socket close code after revoke = %d, want 4401", code)
+	}
+}
+
+// A revoke that lands while the server is still writing hello/snapshot (the client has not
+// read a single frame yet) must still close the socket with 4401 right away. The watcher
+// is subscribed before the first frame is written; subscribing after it lost the signal and
+// left the socket open until the periodic re-check.
+func TestEvents_RevokeBeforeFirstFrameStillCloses4401(t *testing.T) {
+	for _, path := range []string{"/admin/events/v1/ws", "/admin/events/v1/ws?protocol=3"} {
+		env := newWSSessionEnv(t, "ws_revoke_early_"+strings.NewReplacer("/", "_", "?", "_", "=", "_").Replace(path), time.Hour)
+		conn, resp, err := dialEvents(t, env.addr, path, env.header())
+		closeBody(resp)
+		if err != nil {
+			t.Fatalf("dial %s: %v", path, err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		if err := env.mgr.Revoke(env.iss.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		if code := expectClose(conn, 3*time.Second); code != 4401 {
+			t.Fatalf("%s: close code after an early revoke = %d, want 4401", path, code)
+		}
 	}
 }
 
