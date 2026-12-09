@@ -1648,7 +1648,7 @@ export interface components {
             /** @enum {string} */
             name: "app_enabled" | "queue_capacity" | "unit_present" | "unit_managed" | "run_as_user_exists" | "release_exists" | "artifact_present" | "artifact_size" | "digest_present" | "elf_magic" | "elf_arch" | "env_drift";
             ok: boolean;
-            /** @description Kode gagal (mis. app_disabled, queue_full, unit_missing, app_invalid, artifact_not_found, github_auth, download_failed, artifact_too_large, artifact_empty, artifact_digest_missing, artifact_invalid_elf, artifact_arch_mismatch); hanya bila ok=false. */
+            /** @description Kode gagal (mis. app_disabled, queue_full, unit_missing, app_invalid, artifact_not_found, github_auth, download_failed, artifact_too_large, artifact_empty, artifact_digest_missing, artifact_invalid_elf, artifact_arch_mismatch, provider_unsupported); hanya bila ok=false. Rilis app GitLab diperiksa di GitLab (PR #4). */
             code?: string;
             /** @description Saran; juga pada ok=true bila ada catatan (unit tulisan tangan, env drift, release tanpa digest). */
             hint?: string;

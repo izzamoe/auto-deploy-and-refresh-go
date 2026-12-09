@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/gitlab"
 	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/store"
 )
@@ -39,11 +40,36 @@ type releaseLister interface {
 	ListReleases(ctx context.Context, owner, repo string) ([]github.Release, error)
 }
 
+// gitlabReleaseLister is the part of the GitLab client (PR #4) the context needs.
+type gitlabReleaseLister interface {
+	ListReleases(ctx context.Context, repo string) ([]gitlab.Release, error)
+}
+
 // contextReleases lists the releases of the app's repo that carry its artifact, for the
-// app context. The GitHub client does not report publish dates or digests, so only the tag
-// and the presence of the artifact are given (no value is invented).
-func contextReleases(lister releaseLister) func(ctx context.Context, app store.App) ([]ops.ReleaseInfo, error) {
+// app context, from the app's provider (a GitLab app is never looked up on GitHub). The
+// clients do not report publish dates or digests, so only the tag and the presence of the
+// artifact are given (no value is invented).
+func contextReleases(lister releaseLister, gl gitlabReleaseLister) func(ctx context.Context, app store.App) ([]ops.ReleaseInfo, error) {
 	return func(ctx context.Context, app store.App) ([]ops.ReleaseInfo, error) {
+		if store.NormalizeProvider(app.Provider) == store.ProviderGitLab {
+			if gl == nil {
+				return nil, nil
+			}
+			releases, err := gl.ListReleases(ctx, app.GithubRepo)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]ops.ReleaseInfo, 0, len(releases))
+			for _, r := range releases {
+				for _, name := range r.Assets {
+					if name == app.ArtifactName {
+						out = append(out, ops.ReleaseInfo{Tag: r.TagName, HasArtifact: true})
+						break
+					}
+				}
+			}
+			return out, nil
+		}
 		owner, repo, ok := strings.Cut(app.GithubRepo, "/")
 		if !ok {
 			return nil, nil

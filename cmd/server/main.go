@@ -384,7 +384,7 @@ func main() {
 		Apps: appStore, Env: configEnvOps, EnvStore: appEnvStore, Flags: envFlags, Args: appArgsStore, Versions: configVersions, Queue: q,
 	})
 	adminAPIHandler.SetConfigApply(configApply) // 003 FR-049
-	preflightOps := newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, dlClient)
+	preflightOps := newPreflight(appStore, q, appEnvStore, appArgsStore, githubClient, gitlabClient, dlClient)
 	adminAPIHandler.SetPreflight(preflightOps) // 003 FR-047
 	// 003 G (FR-040, FR-060): the diagnosis of a failed deploy and the notes agents leave the owner.
 	feedbackStore := store.NewFeedbackStore(db)
@@ -412,7 +412,7 @@ func main() {
 	}
 	var proposalsSvc *ops.Proposals // built below, once the handlers whose changes it runs exist
 	contextOps := ops.NewContext(appStore, q, appEnvStore, envFlags, appArgsStore, ops.ContextConfig{
-		Version: llmstxt.Version, ListenExposure: exposed, Releases: contextReleases(githubClient),
+		Version: llmstxt.Version, ListenExposure: exposed, Releases: contextReleases(githubClient, gitlabClient),
 		CacheBytes: releaseCache.Bytes,
 		Proposals:  func(g ops.Grant) []any { return pendingProposals(proposalsSvc, g) },
 	})

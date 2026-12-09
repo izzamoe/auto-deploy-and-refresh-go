@@ -806,7 +806,15 @@ accepted). It then downloads that link's `direct_asset_url` (falling back to its
 
 - No release for the tag, or no link with that name → the deploy fails with
   `gitlab: release <tag> has no asset named <artifact>` (or a 404 status). The webhook
-  already returned 202, so your pipeline is green while the rollout dies.
+  already returned 202, so your pipeline is green while the rollout dies: wait for the job
+  (`/deploy/v1/jobs/{jobId}/wait`), whose `failureCode` is `artifact_not_found`. A release that
+  exists but whose link is not added yet makes a webhook deploy wait for it (`ARTIFACT_WAIT_SEC`),
+  as for GitHub. A GitLab 401/403 is reported as `download_failed` with a message naming GitLab
+  (`github_auth` is only for the GitHub token).
+- `autodeploy_preflight` / `POST /apps/{id}/deploy?dryRun=true` checks a GitLab release on
+  GitLab: the link, its size (from a ranged read, GitLab gives none) and the ELF header; the
+  digest check is a remark, never a failure. A server that cannot look up the app's provider
+  answers `release_exists` with `provider_unsupported` instead of asking GitHub.
 - The link's display name is what matters, not the uploaded file name. Name the link
   exactly the configured artifact name.
 - GitLab publishes no checksum for release links, so a GitLab deploy is never

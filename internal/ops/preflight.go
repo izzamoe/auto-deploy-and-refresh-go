@@ -23,12 +23,16 @@ var (
 	ErrReleaseNotFound = errors.New("release not found")
 	ErrAssetNotFound   = errors.New("release asset not found")
 	ErrGitHubAuth      = errors.New("github refused the credential")
+	ErrGitLabAuth      = errors.New("gitlab refused the credential")
 )
 
 // AssetInfo describes one release asset: what a single release lookup says about it.
 type AssetInfo struct {
-	Size   int64
-	Digest string // "sha256:<hex>", "" when the release publishes none
+	Size int64
+	// SizeUnknown: the release does not say how large the asset is (a GitLab release link); the
+	// size then comes from the ranged read of the asset's start.
+	SizeUnknown bool
+	Digest      string // "sha256:<hex>", "" when the release publishes none
 	// DownloadURL and Headers are what reading the asset needs.
 	DownloadURL string
 	Headers     map[string]string
@@ -58,6 +62,9 @@ type PreflightConfig struct {
 	Env      *store.AppEnvStore
 	Args     *store.AppArgsStore
 	Releases ReleaseAssets
+	// GitLabReleases looks up the releases of apps whose provider is gitlab (PR #4); nil = the
+	// preflight answers provider_unsupported for them (never GitHub in their place).
+	GitLabReleases ReleaseAssets
 	// Prefix reads the first n bytes of url.
 	Prefix func(ctx context.Context, url string, headers map[string]string, n int) (*PrefixResult, error)
 	// Inspect and LookupUser default to deploy.InspectUnit and user.Lookup.
@@ -185,33 +192,69 @@ func (p *Preflight) checkRunAs(app *store.App, add func(PreflightCheck), pass fu
 	pass(name)
 }
 
+// releaseSource picks the release lookup of the app's provider (PR #4) and the name the hints use.
+// nil = this server cannot look the provider's releases up: the preflight says so instead of
+// asking GitHub in its place.
+func (p *Preflight) releaseSource(app *store.App) (ReleaseAssets, string) {
+	switch store.NormalizeProvider(app.Provider) {
+	case store.ProviderGitHub:
+		return p.cfg.Releases, "GitHub"
+	case store.ProviderGitLab:
+		return p.cfg.GitLabReleases, "GitLab"
+	}
+	return nil, ""
+}
+
 func (p *Preflight) checkRelease(ctx context.Context, app *store.App, tag string, add func(PreflightCheck), pass func(string), passWith func(string, string), fail func(string, string, string)) {
-	info, err := p.cfg.Releases.AssetInfo(ctx, app.GithubRepo, tag, app.ArtifactName)
+	source, host := p.releaseSource(app)
+	if source == nil {
+		fail("release_exists", "provider_unsupported", fmt.Sprintf("The preflight cannot look up releases of provider %q on this server; the release, size, digest and ELF checks were not run.", store.NormalizeProvider(app.Provider)))
+		return
+	}
+	info, err := source.AssetInfo(ctx, app.GithubRepo, tag, app.ArtifactName)
 	switch {
 	case errors.Is(err, ErrReleaseNotFound):
-		fail("release_exists", "artifact_not_found", fmt.Sprintf("GitHub has no release %q for %s.", tag, app.GithubRepo))
+		fail("release_exists", "artifact_not_found", fmt.Sprintf("%s has no release %q for %s.", host, tag, app.GithubRepo))
 		return
 	case errors.Is(err, ErrGitHubAuth):
 		fail("release_exists", "github_auth", "GitHub refused the stored credential. Check the GitHub token.")
+		return
+	case errors.Is(err, ErrGitLabAuth):
+		// The failure codes have no provider-neutral credential code; github_auth would send the
+		// owner to the wrong token, so the code is the generic one and the hint names GitLab.
+		fail("release_exists", "download_failed", "GitLab refused the stored credential. Check the GitLab token (read_api) on the GitLab settings page.")
 		return
 	case errors.Is(err, ErrAssetNotFound):
 		pass("release_exists")
 		fail("artifact_present", "artifact_not_found", fmt.Sprintf("The release has no asset named %q.", app.ArtifactName))
 		return
 	case err != nil || info == nil:
-		fail("release_exists", "download_failed", "GitHub could not be reached. Try again.")
+		fail("release_exists", "download_failed", host+" could not be reached. Try again.")
 		return
 	}
 	pass("release_exists")
 	pass("artifact_present")
 
-	switch {
-	case info.Size <= 0:
-		fail("artifact_size", "artifact_empty", "The asset is empty.")
-	case info.Size > deploy.MaxArtifactBytes:
-		fail("artifact_size", "artifact_too_large", fmt.Sprintf("The asset is larger than the %d MiB a deploy accepts.", deploy.MaxArtifactBytes>>20))
-	default:
-		pass("artifact_size")
+	// One ranged read of the asset's start serves the ELF checks and, when the release does not
+	// say how large the asset is (GitLab), the size. The check order stays the same either way.
+	pre, preErr := (*PrefixResult)(nil), error(nil)
+	readPrefix := func() {
+		if pre == nil && preErr == nil {
+			pre, preErr = p.cfg.Prefix(ctx, info.DownloadURL, info.Headers, deploy.ELFHeaderSize)
+			if preErr == nil && pre == nil {
+				preErr = errors.New("no prefix")
+			}
+		}
+	}
+	if info.SizeUnknown {
+		readPrefix()
+		if preErr == nil && pre.Size > 0 {
+			checkArtifactSize(pre.Size, pass, fail)
+		} else {
+			passWith("artifact_size", "The release does not say how large the asset is; the download enforces the limit.")
+		}
+	} else {
+		checkArtifactSize(info.Size, pass, fail)
 	}
 
 	switch {
@@ -223,8 +266,8 @@ func (p *Preflight) checkRelease(ctx context.Context, app *store.App, tag string
 		passWith("digest_present", "The release publishes no sha256 digest; the deploy goes on without verifying it.")
 	}
 
-	pre, err := p.cfg.Prefix(ctx, info.DownloadURL, info.Headers, deploy.ELFHeaderSize)
-	if err != nil || pre == nil {
+	readPrefix()
+	if preErr != nil {
 		fail("elf_magic", "download_failed", "The start of the asset could not be read. Try again.")
 		return
 	}
@@ -238,5 +281,17 @@ func (p *Preflight) checkRelease(ctx context.Context, app *store.App, tag string
 		fail("elf_arch", ae.Code, "The binary is built for another architecture than this host. Call get_context for the architecture to build for.")
 	default:
 		fail("elf_magic", deploy.CodeArtifactInvalidELF, "The asset is not a Linux executable (ELF).")
+	}
+}
+
+// checkArtifactSize is the artifact_size check of a known size.
+func checkArtifactSize(size int64, pass func(string), fail func(string, string, string)) {
+	switch {
+	case size <= 0:
+		fail("artifact_size", "artifact_empty", "The asset is empty.")
+	case size > deploy.MaxArtifactBytes:
+		fail("artifact_size", "artifact_too_large", fmt.Sprintf("The asset is larger than the %d MiB a deploy accepts.", deploy.MaxArtifactBytes>>20))
+	default:
+		pass("artifact_size")
 	}
 }
