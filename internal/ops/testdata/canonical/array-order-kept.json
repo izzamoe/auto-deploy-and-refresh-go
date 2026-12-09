@@ -1,0 +1,18 @@
+{
+  "name": "array-order-kept",
+  "input": [
+    3,
+    "a",
+    [
+      2,
+      1
+    ],
+    {
+      "k": "v"
+    },
+    null,
+    false
+  ],
+  "canonical": "[3,\"a\",[2,1],{\"k\":\"v\"},null,false]",
+  "sha256": "666fb86cd0d02f6182825633078dce811b2c0d4d3e777ead5610eb52d141ff6d"
+}

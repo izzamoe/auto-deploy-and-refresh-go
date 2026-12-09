@@ -12,6 +12,7 @@ import (
 	_ "embed"
 	"net/http"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -25,6 +26,9 @@ var rawIndex string
 //go:embed llms-full.txt
 var rawFull string
 
+//go:embed agent-operations.md
+var rawAgentOps string
+
 // Version is the running build's version, injected at link time with
 // -X github.com/izzamoe/auto-deploy/internal/llmstxt.Version=vX.Y.Z. The
 // generated files carry a placeholder instead of a literal version so the
@@ -34,7 +38,10 @@ var Version = "dev"
 
 const versionPlaceholder = "{{VERSION}}"
 
-const contentType = "text/plain; charset=utf-8"
+const (
+	contentType         = "text/plain; charset=utf-8"
+	markdownContentType = "text/markdown; charset=utf-8"
+)
 
 // Architecture placeholders resolved at startup. Every application managed by an
 // instance is deployed to that same host, so the arch this binary was built for is
@@ -70,6 +77,7 @@ var (
 	renderOnce sync.Once
 	index      []byte
 	full       []byte
+	agentOps   []byte
 )
 
 func render() {
@@ -84,6 +92,7 @@ func render() {
 		)
 		index = []byte(replacer.Replace(rawIndex))
 		full = []byte(replacer.Replace(rawFull))
+		agentOps = []byte(replacer.Replace(rawAgentOps))
 	})
 }
 
@@ -93,14 +102,56 @@ func RegisterRoutesHertz(h *server.Hertz) {
 	render()
 	h.GET("/llms.txt", serve(func() []byte { return index }))
 	h.GET("/llms-full.txt", serve(func() []byte { return full }))
+	// 003 Q (FR-059): the agent operations guide on its own, always markdown.
+	h.GET("/llms/07-agent-operations.md", serveMarkdown(func() []byte { return agentOps }))
 }
 
+// serve answers the text of a document: text/plain as in v1.18.0, or text/markdown when the
+// request asks for it with Accept (the body is the same markdown either way). Vary: Accept keeps
+// a cache from handing one to a client that asked for the other.
 func serve(body func() []byte) app.HandlerFunc {
 	return func(ctx context.Context, c *app.RequestContext) {
 		c.Header("Cache-Control", "public, max-age=3600")
 		c.Header("X-Content-Type-Options", "nosniff")
-		c.Data(http.StatusOK, contentType, body())
+		c.Header("Vary", "Accept")
+		ct := contentType
+		if prefersMarkdown(string(c.GetHeader("Accept"))) {
+			ct = markdownContentType
+		}
+		c.Data(http.StatusOK, ct, body())
 	}
+}
+
+func serveMarkdown(body func() []byte) app.HandlerFunc {
+	return func(ctx context.Context, c *app.RequestContext) {
+		c.Header("Cache-Control", "public, max-age=3600")
+		c.Header("X-Content-Type-Options", "nosniff")
+		c.Data(http.StatusOK, markdownContentType, body())
+	}
+}
+
+// prefersMarkdown reports whether an Accept header names text/markdown with a quality above zero.
+// A wildcard does not count: only a client that asks for markdown by name gets the new type.
+func prefersMarkdown(accept string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		fields := strings.Split(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(fields[0]), "text/markdown") {
+			continue
+		}
+		zero := false
+		for _, p := range fields[1:] {
+			k, v, ok := strings.Cut(strings.TrimSpace(p), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && f <= 0 {
+					zero = true
+				}
+			}
+		}
+		if !zero {
+			return true
+		}
+	}
+	return false
 }
 
 // Index returns the rendered llms.txt body. Exported for tests and for callers
@@ -114,4 +165,11 @@ func Index() []byte {
 func Full() []byte {
 	render()
 	return full
+}
+
+// AgentOperations returns the rendered agent operations guide (served at
+// /llms/07-agent-operations.md).
+func AgentOperations() []byte {
+	render()
+	return agentOps
 }

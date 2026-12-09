@@ -1,0 +1,162 @@
+[
+  {
+    "name": "autodeploy_get_context",
+    "description": "Start here. Returns what this token may do (scopes, apps, expiry), the apps it can see with their installed tag and last job, pending proposals, and where the agent guide lives. Never widens access.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "type": "string",
+          "enum": [
+            "concise",
+            "detailed"
+          ],
+          "description": "concise (default) or detailed."
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "autodeploy_deploy_and_wait",
+    "description": "Deploy a release tag of an app and wait for the result (up to timeoutSec). Runs the preflight first unless preflight is false. A tag that is already queued or running returns duplicate:true with that job, not an error. If the wait ends first, terminal is false: call autodeploy_get_deploy with waitSec. Mutations are not retried by the server; after a timeout inspect with autodeploy_get_deploy before retrying.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "App name (preferred) or appId."
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Release tag."
+        },
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600,
+          "default": 300,
+          "description": "Seconds to wait for the job; the call returns terminal:false when it is still running."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Makes a retry of this call safe."
+        },
+        "preflight": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the preflight first and return its failure instead of queueing."
+        }
+      },
+      "required": [
+        "app",
+        "tag"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "autodeploy_rollback_to",
+    "description": "Roll an app back to previous (the newest release that succeeded and is not installed) or to a tag that ran successfully before, and wait for the result. Uses the local release cache when it matches, so it works offline. A tag that never succeeded is refused with rollback_target_invalid. The reason is recorded in the audit log.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "App name (preferred) or appId."
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "previous, or a tag that ran successfully on this app."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Recorded in the audit log."
+        },
+        "timeoutSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600,
+          "default": 300,
+          "description": "Seconds to wait for the job; the call returns terminal:false when it is still running."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Makes a retry of this call safe."
+        }
+      },
+      "required": [
+        "app",
+        "target",
+        "reason"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "autodeploy_submit_feedback",
+    "description": "Tell the owner something about this server that would help agents (an unclear hint, a missing field). Stored once per requestId; limited to 10 a hour per token. Redacted before it is stored.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The same requestId is stored once."
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

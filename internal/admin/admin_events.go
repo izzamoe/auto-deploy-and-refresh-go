@@ -90,6 +90,11 @@ type AdminEventHub struct {
 	apps atomic.Pointer[store.AppStore]
 	// summary publishes topic summary when its state changes (SetDeployQueue).
 	summary atomic.Pointer[events.Summary]
+	// queue computes the summary of a restricted (scoped-token) socket from its apps only
+	// (003 R-C5); restrictedSummary is the last per-app-set summary published.
+	queue               atomic.Pointer[store.DeployQueue]
+	restrictedSummaryMu sync.Mutex
+	restrictedSummary   map[string]events.SummaryState
 	// statsClock publishes stats.changed{window} while topic stats has subscribers.
 	statsClock atomic.Pointer[events.StatsClock]
 	// svc is the shared systemd watcher of topic service (Q-3=A), created on first use
@@ -165,6 +170,7 @@ func (h *AdminEventHub) SetTokenChecker(tc TokenChecker) { h.tokens = tc }
 type eventToken struct {
 	userID  string
 	tokenID string
+	scoped  bool // a scoped API token (003): protocol 3 only (R-C4)
 }
 
 // credentialWatch re-checks the credential of an open socket every
@@ -208,6 +214,9 @@ const (
 	closeLagging             websocket.StatusCode = 4408 // 002: the client could not keep up
 	closeAbuse               websocket.StatusCode = 4429 // 002: repeated op policy violations
 	closeProtocolUnsupported websocket.StatusCode = 4409
+	// closeScopedProtocol: a scoped API token opened the protocol-2 socket, which has no
+	// per-client principal and cannot be filtered per app (003 R-C4).
+	closeScopedProtocol websocket.StatusCode = 4403
 )
 
 // eventSession identifies the session a socket was opened with, so the hub can notice
@@ -253,9 +262,28 @@ func (h *AdminEventHub) serveEvents(w http.ResponseWriter, r *http.Request, sess
 			return
 		}
 	}
+	if tok != nil && tok.scoped {
+		_ = c.Close(closeScopedProtocol, "scoped tokens need protocol 3")
+		return
+	}
 
 	client := h.addClient()
 	defer h.removeClient(client)
+
+	// B12 / FR-025: a socket must not outlive its session (or, T089 CR-4, its API token).
+	// Re-check the credential periodically and on the in-process revocation signal. The
+	// subscription is taken BEFORE the first frame is written: a revoke that lands while
+	// the hello/snapshot go out is buffered in the (coalescing) channel and closes the
+	// socket with 4401 at once, instead of waiting for the periodic re-check.
+	cred := h.watchCredential(sess, tok)
+	defer cred.stop()
+	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
+	// A revoke between the handshake and the subscription above has no subscriber to
+	// signal, so look at the credential once now: it is already gone -> 4401 at once.
+	if !sessionOK() {
+		_ = c.Close(closeSessionEnded, "session ended")
+		return
+	}
 
 	ctx := c.CloseRead(context.Background())
 	if !h.writeInitialEvents(ctx, c, sessionExpiresAt) {
@@ -264,12 +292,6 @@ func (h *AdminEventHub) serveEvents(w http.ResponseWriter, r *http.Request, sess
 
 	heartbeat := time.NewTicker(adminEventHeartbeatInterval)
 	defer heartbeat.Stop()
-
-	// B12 / FR-025: a socket must not outlive its session (or, T089 CR-4, its API token).
-	// Re-check the credential periodically and on the in-process revocation signal.
-	cred := h.watchCredential(sess, tok)
-	defer cred.stop()
-	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
 
 	for {
 		select {
@@ -329,7 +351,7 @@ func (h *AdminEventHub) Broadcast(event AdminEvent) {
 func (h *AdminEventHub) PublishProgress(snapshot progress.ProgressSnapshot) {
 	h.Broadcast(AdminEvent{Type: adminEventTypeProgress, AppID: snapshot.AppID, JobID: snapshot.JobID, Payload: progressEventFrame(snapshot)})
 	// Protocol 3: only to sockets subscribed to jobs with progress on (FR-015).
-	h.bus.PublishProgress(snapshot.JobID, func() []byte {
+	h.bus.PublishProgressForApp(snapshot.JobID, snapshot.AppID, func() []byte {
 		raw, err := h.encodeEvent(AdminEvent{Protocol: adminEventProtocolV3, Type: adminEventTypeProgress, AppID: snapshot.AppID, JobID: snapshot.JobID, Payload: progressEventFrame(snapshot)})
 		if err != nil {
 			return nil
@@ -401,9 +423,17 @@ type adminEventSnapshotJob struct {
 // snapshotJobs lists the ACTIVE deployments only: entries that reached a terminal
 // phase are not re-sent (FR-033).
 func (h *AdminEventHub) snapshotJobs() []adminEventSnapshotJob {
+	return h.snapshotJobsFor(events.Principal{})
+}
+
+// snapshotJobsFor is snapshotJobs limited to the apps the principal may see (003 R-C5).
+func (h *AdminEventHub) snapshotJobsFor(p events.Principal) []adminEventSnapshotJob {
 	jobs := make([]adminEventSnapshotJob, 0)
 	for _, snap := range h.snapshotAll() {
 		if snap.Phase == progress.ProgressStageSucceeded || snap.Phase == progress.ProgressStageFailed {
+			continue
+		}
+		if !p.AllowsApp(snap.AppID) {
 			continue
 		}
 		jobs = append(jobs, adminEventSnapshotJob{
@@ -502,6 +532,7 @@ func progressEventFrame(snapshot progress.ProgressSnapshot) progress.ProgressFra
 		DownloadedBytes: snapshot.DownloadedBytes,
 		TotalBytes:      snapshot.TotalBytes,
 		SpeedBPS:        int64(snapshot.SpeedBPS),
+		Message:         snapshot.Message, // a warning code such as crashloop_check_skipped (003 NC-26)
 	}
 }
 
@@ -540,11 +571,20 @@ func (h *AdminEventHub) EventsWebSocketHertz(ctx context.Context, c *app.Request
 	var principal events.Principal
 	if p, ok := auth.PrincipalFrom(c); ok {
 		principal = events.Principal{Kind: p.Kind, UserID: p.UserID, SessionID: p.SessionID}
+		if p.IsScoped() && !p.AllApps() {
+			// 003 FR-005: the socket sees the events of the token's apps only.
+			principal.AppIDs = make([]string, 0, len(p.AppIDs))
+			for _, id := range p.AppIDs {
+				if id != "*" {
+					principal.AppIDs = append(principal.AppIDs, id)
+				}
+			}
+		}
 		switch p.Kind {
 		case auth.KindSession:
 			sess = &eventSession{sessionID: p.SessionID, userID: p.UserID, tokenVersion: p.TokenVersion, expiresAt: p.ExpiresAt}
 		case auth.KindToken:
-			tok = &eventToken{userID: p.UserID, tokenID: p.TokenID}
+			tok = &eventToken{userID: p.UserID, tokenID: p.TokenID, scoped: p.IsScoped()}
 		}
 	}
 	var extra http.Header
@@ -836,6 +876,16 @@ func (h *AdminEventHub) serveV3(c *websocket.Conn, sess *eventSession, tok *even
 	defer h.bus.Unregister(vc.client)
 	defer vc.unholdAll() // runs on every way out: close, error, 4401/4408/4429
 
+	// The session (B12) or the API token (T089 CR-4) is watched from before the first
+	// frame: a revoke while the hello goes out must not be missed (see serveEvents).
+	cred := h.watchCredential(sess, tok)
+	defer cred.stop()
+	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
+	if !sessionOK() { // revoked between the handshake and the subscription (no signal then)
+		_ = c.Close(closeSessionEnded, "session ended")
+		return
+	}
+
 	// hello.seq: a later sub with resume{epoch, seq: hello.seq} replays every state event
 	// published after this point (events-ws.v3.md section 5).
 	if !vc.writeFrame(adminEventTypeHello, adminEventHelloV3Payload{
@@ -878,11 +928,6 @@ func (h *AdminEventHub) serveV3(c *websocket.Conn, sess *eventSession, tok *even
 	// T089 CR-8: every heartbeat also pings the peer; no pong within adminEventPingTimeout
 	// closes the socket.
 	pingFailed := make(chan struct{}, 1)
-
-	// The session (B12) or the API token (T089 CR-4) is re-checked like on protocol 2.
-	cred := h.watchCredential(sess, tok)
-	defer cred.stop()
-	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
 
 	for {
 		select {
@@ -1074,7 +1119,7 @@ func (vc *v3Conn) subscribe(op events.Op) bool {
 	}
 	topics := make([]adminEventSubscribedTopic, 0, len(res.Accepted))
 	for _, s := range res.Accepted {
-		topics = append(topics, adminEventSubscribedTopic{Name: s.Topic, State: vc.h.topicState(s.Topic)})
+		topics = append(topics, adminEventSubscribedTopic{Name: s.Topic, State: vc.h.topicState(vc.client.Principal, s.Topic)})
 	}
 	if !vc.writeFrame(adminEventTypeSubscribed, adminEventSubscribedPayload{Ref: op.Ref, Topics: topics}) {
 		return false
@@ -1169,9 +1214,17 @@ func (vc *v3Conn) replayedLogs(payload []byte) bool {
 // topicState is the state a subscribed ack carries for the topic (events-ws.v3.md
 // section 3): summary and service; nil for the others. It is computed after the bus
 // subscription, so every later event of the topic is at least as new as this state.
-func (h *AdminEventHub) topicState(t events.Topic) any {
+func (h *AdminEventHub) topicState(p events.Principal, t events.Topic) any {
 	switch t {
 	case events.TopicSummary:
+		if p.Restricted() {
+			st, err := h.summaryForApps(p.AppIDs)
+			if err != nil {
+				slog.Warn("events: summary state failed", "err", err)
+				return nil
+			}
+			return st
+		}
 		s := h.summary.Load()
 		if s == nil {
 			return nil
@@ -1187,7 +1240,17 @@ func (h *AdminEventHub) topicState(t events.Topic) any {
 		if w == nil {
 			return events.ServiceAckState(nil, h.now())
 		}
-		return events.ServiceAckState(w.Snapshot(), h.now())
+		snap := w.Snapshot()
+		if p.Restricted() {
+			own := make(map[string]string, len(p.AppIDs))
+			for id, st := range snap {
+				if p.AllowsApp(id) {
+					own[id] = st
+				}
+			}
+			snap = own
+		}
+		return events.ServiceAckState(snap, h.now())
 	}
 	return nil
 }
@@ -1197,7 +1260,7 @@ func (h *AdminEventHub) topicState(t events.Topic) any {
 func (vc *v3Conn) writeSnapshot() bool {
 	raw, err := json.Marshal(adminEventV3{
 		Protocol: adminEventProtocolV3, ID: vc.h.newEventID(), Topic: string(events.TopicJobs), Type: adminEventTypeSnapshot,
-		Timestamp: vc.h.now().UTC(), Payload: adminEventSnapshotPayload{Jobs: vc.h.snapshotJobs()},
+		Timestamp: vc.h.now().UTC(), Payload: adminEventSnapshotPayload{Jobs: vc.h.snapshotJobsFor(vc.client.Principal)},
 	})
 	if err != nil {
 		return false
@@ -1230,6 +1293,7 @@ func (h *AdminEventHub) PublishEvent(e events.Event) {
 // SetDeployQueue gives the hub the queue whose Summary (the apps and active fields of GET
 // /stats) is the state of topic summary (T042, FR-002).
 func (h *AdminEventHub) SetDeployQueue(q *store.DeployQueue) {
+	h.queue.Store(q)
 	h.summary.Store(events.NewSummary(func() (events.SummaryState, error) {
 		s, err := q.Summary()
 		return events.SummaryState{AppsTotal: s.AppsTotal, AppsEnabled: s.AppsEnabled, Running: s.Running, Queued: s.Queued}, err
@@ -1260,6 +1324,45 @@ func (h *AdminEventHub) jobStatsChanged() {
 func (h *AdminEventHub) refreshSummary() {
 	if s := h.summary.Load(); s != nil {
 		s.Refresh()
+	}
+	h.refreshRestrictedSummaries()
+}
+
+// summaryForApps is the summary state counted over appIDs only.
+func (h *AdminEventHub) summaryForApps(appIDs []string) (events.SummaryState, error) {
+	q := h.queue.Load()
+	if q == nil {
+		return events.SummaryState{}, nil
+	}
+	s, err := q.SummaryForApps(appIDs)
+	return events.SummaryState{AppsTotal: s.AppsTotal, AppsEnabled: s.AppsEnabled, Running: s.Running, Queued: s.Queued}, err
+}
+
+// refreshRestrictedSummaries publishes, for every app set of the restricted sockets
+// subscribed to summary, the summary of those apps when it changed (003 R-C5): a scoped
+// token never receives the counts of every app.
+func (h *AdminEventHub) refreshRestrictedSummaries() {
+	sets := h.bus.RestrictedAppSets(events.TopicSummary)
+	if len(sets) == 0 {
+		return
+	}
+	h.restrictedSummaryMu.Lock()
+	defer h.restrictedSummaryMu.Unlock()
+	if h.restrictedSummary == nil {
+		h.restrictedSummary = map[string]events.SummaryState{}
+	}
+	for _, set := range sets {
+		st, err := h.summaryForApps(set)
+		if err != nil {
+			slog.Warn("events: restricted summary failed", "err", err)
+			continue
+		}
+		key := events.AppSetKey(set)
+		if last, ok := h.restrictedSummary[key]; ok && last == st {
+			continue
+		}
+		h.restrictedSummary[key] = st
+		_, _ = h.bus.Publish(events.Event{Topic: events.TopicSummary, Type: events.TypeSummary, AppSet: key, Payload: st})
 	}
 }
 

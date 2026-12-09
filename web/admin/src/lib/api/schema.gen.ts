@@ -90,6 +90,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** BARU 003: audit append-only (sesi atau token scope audit:read; token scoped hanya baris app-nya; FR-019). Kursor = id menurun. */
+        get: operations["listAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/changelog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** BARU (addendum 003-C, FR-C02): catatan rilis yang tertanam di biner (docs/changelog.md), versi terbaru dulu, per halaman; sesi atau token scope apps:read. Kursor = indeks halaman berikutnya. */
+        get: operations["getChangelog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -100,7 +134,7 @@ export interface paths {
         /** Daftar token API (BARU, FR-014); hanya sesi cookie */
         get: operations["listApiTokens"];
         put?: never;
-        /** Buat token API; nilai penuh dikembalikan sekali */
+        /** Buat token API; nilai penuh dikembalikan sekali. 003 DIPERLUAS: scopes, appIds, expiresInDays -> token scoped (FR-001, FR-006). Tanpa scopes -> token legacy_full selama LEGACY_TOKEN_CREATE tidak false (default true di rilis ini); bila false -> 400 validation_failed dengan errors[].code scopes_required. Body ketat (field tak dikenal -> 400). */
         post: operations["createApiToken"];
         delete?: never;
         options?: never;
@@ -191,8 +225,46 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deploy manual; tag tidak valid = 400 invalid_tag (B15) */
+        /** Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a). ?dryRun=true = preflight tanpa job (003 FR-047, FR-048). */
         post: operations["deployApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/apps/{appId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003: rollback ke previous atau tag yang pernah sukses di app ini (scope deploy; FR-044). Job trigger=rollback lewat health gate; sumber binary dari cache rilis bila sha256-nya cocok, kalau tidak diunduh ulang dan harus cocok dengan sha256 yang tercatat (FR-045). Target yang tidak pernah sukses / sedang terpasang = 400 rollback_target_invalid. */
+        post: operations["rollbackApp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/apps/{appId}/config/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003: terapkan env + argumen secara atomik sebagai satu job trigger=config (scope config:write; FR-049). Berurutan dengan deploy pada app yang sama; unit file ditulis ulang dan layanan di-restart (kecuali restart=false), dengan rollback otomatis ke konfigurasi sebelumnya bila gagal health. Token scoped yang menyentuh var secret -> 403 approval_required. ?dryRun=true -> diff tanpa job; tanpa perubahan juga 200 tanpa job. */
+        post: operations["applyAppConfig"];
         delete?: never;
         options?: never;
         head?: never;
@@ -245,10 +317,32 @@ export interface paths {
             };
             cookie?: never;
         };
+        /** 003 DIPERLUAS: setiap item membawa secret/set/fingerprint. value var secret = null HANYA untuk token kind=scoped (FR-011); sesi dan token legacy_full tetap menerima value seperti v1.18.0 (NFR-011, FR-007, Q22) */
         get: operations["getAppEnv"];
         /** Ganti penuh env. Klien wajib hanya mengirim bila data sudah termuat (FR-074). */
         put: operations["saveAppEnv"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** BARU 003: set/unset parsial (FR-012); body ketat. Token scoped yang menyentuh var secret (atau menurunkan penanda secret) -> 403 approval_required (FR-013). ?dryRun=true -> diff tanpa menyimpan. */
+        patch: operations["patchAppEnv"];
+        trace?: never;
+    };
+    "/admin/api/v1/apps/{appId}/env/{name}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003: sesi saja (token apa pun -> 403): nilai satu var secret; diaudit app.secret_revealed tanpa nilai (FR-011, Q14). Var tidak ada atau bukan secret -> 404. */
+        post: operations["revealAppEnvSecret"];
         delete?: never;
         options?: never;
         head?: never;
@@ -320,6 +414,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** 003 DIPERLUAS: unit memakai EnvironmentFile=<APP_ENV_DIR>/<unit>.env (0600, FR-014); env/args yang gagal dimuat -> 500 tanpa menulis unit (FR-064); unit tulisan tangan -> 409 unit_unmanaged dengan hint (FR-061); token scoped -> 403 approval_required (service_unit.apply). */
         post: operations["applyServiceUnit"];
         delete?: never;
         options?: never;
@@ -410,6 +505,288 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["retryJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Grant token pemanggil dan orientasi (FR-038; MCP autodeploy_get_context). Scope: token valid apa pun. */
+        get: operations["getAgentContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/apps/{appId}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        /** Konteks lengkap satu app untuk agent (scope apps:read; FR-038) */
+        get: operations["getAppContext"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/apps/{appId}/diagnose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003: penjelasan deploy gagal dari tabel kode kegagalan tetap (scope apps:read; FR-040; MCP autodeploy_diagnose_failed_deploy). Tanpa jobId = deploy gagal terakhir app. Sebab dan langkah selalu statis per kode, tidak pernah diambil dari teks log; baris log (untrustedLog) hanya untuk pemanggil yang boleh membaca log (logs:read). */
+        get: operations["diagnoseApp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003: tinggalkan catatan untuk pemilik (token valid apa pun; FR-060; MCP autodeploy_submit_feedback). Disimpan sekali per (token, requestId), diredaksi, paling banyak 10 per jam per token; baris audit hanya memuat id, bukan teks. */
+        post: operations["submitFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Daftar usulan (sesi: semua; token: buatannya sendiri) */
+        get: operations["listProposals"];
+        put?: never;
+        /** Buat usulan aksi berbahaya (token scoped dengan dangerous atau secrets:write; FR-030..FR-032) */
+        post: operations["createProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getProposal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}/approve": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sesi saja + CSRF; kelas highest butuh password (FR-033) */
+        post: operations["approveProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}/reject": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["rejectProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/proposals/{proposalId}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Token pembuat saja; single-use; anti-TOCTOU (FR-034). Replay Idempotency-Key untuk eksekusi app.create/app.register yang SUDAH selesai -> 200 dengan hasil tanpa webhookSecret (rahasia hanya ditampilkan sekali; field secretShownOnce true) */
+        post: operations["executeProposal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/manifests/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003 (L, FR-055). Baca auto-deploy.yaml v1 dan tampilkan perubahan yang akan terjadi, tanpa mengubah apa pun (scope apps:read; app harus ada di grant token). Plan berlaku 30 menit. Manifest tidak boleh memuat nilai secret (secret_in_manifest, 400); nilai tidak pernah diulang di respons. */
+        post: operations["planManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/manifests/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** BARU 003 (L, FR-055). Terapkan plan satu kali (scope config:write). Bagian safe langsung diterapkan; untuk token scoped, bagian requires_approval (dan app baru) menjadi SATU usulan (butuh scope dangerous). Sesi dan token legacy_full menerapkan semuanya langsung. Kode galat memakai ulang kode usulan: proposal_stale (409, keadaan app berubah), proposal_expired (410, lewat 30 menit), proposal_already_executed (409, plan sudah dipakai). */
+        post: operations["applyManifest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/outgoing-webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** BARU 003 (P, FR-058). Daftar webhook keluar (hanya sesi atau legacy_full; token scoped = 403 forbidden). Kunci HMAC tidak pernah dikembalikan. */
+        get: operations["listOutgoingWebhooks"];
+        put?: never;
+        /** BARU 003 (P, FR-058). Buat webhook keluar: URL https (http hanya ke loopback di tes), tanpa user:password, tanpa fragment; events kosong = semua. Setiap pengiriman ditandatangani HMAC-SHA256 atas '<timestamp>.<body>' (X-AutoDeploy-Signature: sha256=<hex>, X-AutoDeploy-Timestamp), body ter-redaksi, redirect tidak diikuti, dicoba ulang 3 kali bila penerima mati. Kunci HMAC ditampilkan SEKALI. Token scoped -> 403 approval_required (aksi outgoing_webhook.config). Paling banyak 10 webhook. */
+        post: operations["createOutgoingWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/outgoing-webhooks/{webhookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** BARU 003 (P, FR-058). Hapus webhook keluar. Token scoped -> 403 approval_required (aksi outgoing_webhook.config). */
+        delete: operations["deleteOutgoingWebhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Detail satu job (scope apps:read; FR-024, FR-027); errorMsg ter-redaksi. Job app lain untuk token scoped = 404 seperti job tak dikenal. */
+        get: operations["getJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/api/v1/jobs/{jobId}/wait": {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Long-poll sampai job terminal atau batas tahan server (JOB_WAIT_MAX_HOLD) (scope apps:read; FR-026). Maks 4 wait bersamaan per kredensial, 32 global. */
+        get: operations["waitJob"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -533,6 +910,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/llms/07-agent-operations.md": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** BARU 003 (FR-057/T102): panduan operasi untuk agent (markdown), dibangkitkan dari build yang berjalan: daftar tool MCP, scope, usulan, deploy dan pemulihan. Publik, tanpa autentikasi; sama dengan bagian ke-7 /llms-full.txt. */
+        get: operations["getAgentOperationsGuide"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhook": {
         parameters: {
             query?: never;
@@ -542,8 +936,49 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app. */
+        /** Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app, diperiksa sebelum body dibaca. 202/200 duplicate kini memuat jobId, statusUrl, waitUrl (aditif, 003 FR-023). */
         post: operations["webhookDeploy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deploy/v1/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Status job milik app rahasia webhook pemanggil; tanpa log, errorMsg, env, path host (FR-025; contracts/deploy-token-jobs.md). Job app lain = 404 yang sama dengan job tak dikenal. */
+        get: operations["deployTokenGetJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/deploy/v1/jobs/{jobId}/wait": {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        /** BARU 003. Long-poll status job (FR-025, FR-026): kembali < 1 s setelah job terminal, atau setelah batas tahan server (JOB_WAIT_MAX_HOLD, default 25 s) dengan status non-terminal dan X-Wait-Timeout true; klien memanggil ulang. Maks 4 wait bersamaan per rahasia, 32 global (429, Retry-After 5). */
+        get: operations["deployTokenWaitJob"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -555,7 +990,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ErrorCode: "session_expired" | "session_revoked" | "unauthorized" | "password_change_required" | "csrf_rejected" | "rate_limited" | "validation_failed" | "invalid_tag" | "invalid_json" | "not_found" | "duplicate" | "queue_full" | "upstream_error" | "artifact_digest_mismatch" | "artifact_arch_mismatch" | "internal_error" | "forbidden" | "unsupported_media_type" | "payload_too_large" | "method_not_allowed";
+        ErrorCode: "session_expired" | "session_revoked" | "unauthorized" | "password_change_required" | "csrf_rejected" | "rate_limited" | "validation_failed" | "invalid_tag" | "invalid_json" | "not_found" | "duplicate" | "queue_full" | "upstream_error" | "artifact_digest_mismatch" | "artifact_arch_mismatch" | "internal_error" | "forbidden" | "unsupported_media_type" | "payload_too_large" | "method_not_allowed" | "approval_required" | "insufficient_scope" | "token_expired" | "idempotency_conflict" | "proposal_not_owner" | "proposal_not_approved" | "proposal_stale" | "proposal_already_executed" | "proposal_expired" | "reauth_required" | "rollback_target_invalid" | "staging_not_passed" | "manifest_invalid" | "secret_in_manifest" | "unit_missing" | "unit_unmanaged";
         FieldError: {
             field?: string;
             code: string;
@@ -569,7 +1004,195 @@ export interface components {
             error: string;
             errors: components["schemas"]["FieldError"][];
             requestId?: string;
+            /** @description BARU 003: boleh diulang tanpa perubahan */
+            retryable?: boolean;
+            /** @description BARU 003; teks statis */
+            hint?: string;
+            /** @description BARU 003; pada 409 duplicate: job yang sedang antre/berjalan untuk tag itu */
+            activeJobId?: string;
+            proposeWith?: components["schemas"]["ProposeWith"];
+            /** @description BARU 003; pada 403 insufficient_scope */
+            requiredScopes?: components["schemas"]["Scope"][];
         };
+        AuditEntry: {
+            id: number;
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            actorKind: "session" | "token" | "deploy_token" | "system" | "anonymous";
+            userId?: string;
+            tokenId?: string;
+            tokenName?: string;
+            agentName?: string;
+            agentSession?: string;
+            event: string;
+            appId?: string;
+            target?: string;
+            params?: Record<string, never>;
+            /** @enum {string} */
+            outcome: "ok" | "denied" | "failed";
+            failureCode?: string;
+            requestId?: string;
+            ip?: string;
+            proposalId?: string;
+        };
+        AuditPage: {
+            entries: components["schemas"]["AuditEntry"][];
+            nextCursor?: string | null;
+        };
+        ChangelogSection: {
+            /** @enum {string} */
+            type: "Added" | "Changed" | "Fixed" | "Security";
+            /** @description Teks biasa; klien menampilkannya sebagai teks, bukan HTML */
+            items: string[];
+        };
+        ChangelogEntry: {
+            version: string;
+            /**
+             * Format: date
+             * @description null untuk versi yang belum dirilis (TBD)
+             */
+            date: string | null;
+            /** @description true bila biner yang berjalan adalah versi ini (cap build tanpa akhiran git-describe) */
+            current: boolean;
+            sections: components["schemas"]["ChangelogSection"][];
+        };
+        ChangelogPage: {
+            entries: components["schemas"]["ChangelogEntry"][];
+            nextCursor: string | null;
+        };
+        EnvVarView: {
+            name: string;
+            /** @description null untuk var secret bila pemanggil token scoped */
+            value?: string | null;
+            secret: boolean;
+            set: boolean;
+            /** @description sha256:<12 heksa pertama>; hanya untuk var secret */
+            fingerprint?: string;
+        };
+        EnvPatchRequest: {
+            set?: {
+                [key: string]: string;
+            };
+            unset?: string[];
+            /** @description Ubah penanda secret per nama; token scoped yang menurunkan secret -> false = aksi berbahaya */
+            secret?: {
+                [key: string]: boolean;
+            };
+        };
+        ConfigChangeResult: {
+            diff: {
+                name: string;
+                /** @enum {string} */
+                change: "add" | "update" | "remove";
+                secret: boolean;
+            }[];
+            argsChanged?: boolean;
+            requiresUnitApply: boolean;
+            requiresRestart: boolean;
+            requiresProposal?: string[];
+            proposeWith?: components["schemas"]["ProposeWith"];
+        };
+        /** @description BARU 003: permintaan usulan yang harus dibuat sebagai ganti aksi berbahaya (403 approval_required) */
+        ProposeWith: {
+            /** @enum {string} */
+            method: "POST";
+            path: string;
+            body: components["schemas"]["ProposalCreateRequest"];
+        };
+        /** @enum {string} */
+        ProposalAction: "app.create" | "app.register" | "app.delete" | "app.update_sensitive" | "service_unit.apply" | "service.stop" | "webhook_secret.rotate" | "env.secret_set" | "env.secret_unset" | "github.config" | "gitlab.config" | "telegram.config" | "manifest.apply_sensitive" | "outgoing_webhook.config";
+        ProposalCreateRequest: {
+            action: components["schemas"]["ProposalAction"];
+            appId?: string;
+            /** @description Skema per action (contracts/proposals.md); divalidasi ketat server */
+            params: Record<string, never>;
+            reason: string;
+        };
+        ManifestPlanRequest: {
+            /** @description Teks auto-deploy.yaml (version 1, maksimum 64 KiB) */
+            manifest: string;
+        };
+        ManifestChange: {
+            /** @description mis. app.healthUrl, app.env.LOG_LEVEL */
+            path: string;
+            /** @description Nilai tersimpan; null untuk yang baru. Secret tidak pernah berisi nilai. */
+            from: unknown;
+            /** @description Nilai manifest; null untuk variabel yang dihapus; "(secret)" untuk secret yang hanya disebut. */
+            to: unknown;
+            /** @enum {string} */
+            class: "safe" | "requires_approval";
+        };
+        ManifestError: {
+            field?: string;
+            code: string;
+            /** @description Tidak pernah memuat nilai dari manifest */
+            message: string;
+        };
+        ManifestPlan: {
+            planId?: string;
+            /** @description Nama app */
+            app: string;
+            /** @description Kosong untuk app baru */
+            appId?: string;
+            new: boolean;
+            changes: components["schemas"]["ManifestChange"][];
+            errors: components["schemas"]["ManifestError"][];
+            /** Format: date-time */
+            expiresAt?: string;
+        };
+        ManifestApplyRequest: {
+            planId: string;
+        };
+        ManifestApplyResult: {
+            appId?: string;
+            /** @description Path yang sudah diterapkan */
+            applied: string[];
+            /** @description Id usulan yang dibuat untuk sisanya */
+            proposals: string[];
+            skipped?: {
+                path: string;
+                reason: string;
+            }[];
+        };
+        /** @enum {string} */
+        OutgoingWebhookEvent: "deploy.finished" | "proposal.created" | "crashloop.detected";
+        OutgoingWebhookCreateRequest: {
+            /** @description https saja */
+            url: string;
+            events?: components["schemas"]["OutgoingWebhookEvent"][];
+            /** @default true */
+            enabled: boolean;
+        };
+        OutgoingWebhook: {
+            id: string;
+            url: string;
+            events: components["schemas"]["OutgoingWebhookEvent"][];
+            enabled: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            lastStatus?: number;
+            lastError?: string;
+        };
+        /** @enum {string} */
+        Scope: "apps:read" | "logs:read" | "deploy" | "config:write" | "secrets:write" | "dangerous" | "audit:read";
+        /** @enum {string} */
+        TokenKind: "legacy_full" | "scoped";
+        /**
+         * @description Nilai lama diverifikasi dari DB live: webhook, manual_deploy, manual_retry. Baru 003: rollback, config.
+         * @enum {string}
+         */
+        JobTrigger: "webhook" | "manual_deploy" | "manual_retry" | "rollback" | "config";
+        /**
+         * @description contracts/failure-codes.md bagian 1
+         * @enum {string}
+         */
+        FailureCode: "artifact_not_found" | "github_auth" | "download_failed" | "artifact_too_large" | "artifact_empty" | "artifact_invalid_elf" | "artifact_arch_mismatch" | "artifact_digest_mismatch" | "artifact_digest_missing" | "app_invalid" | "install_failed" | "unit_missing" | "unit_write_failed" | "restart_failed" | "health_timeout" | "health_crashloop" | "health_url_failed" | "rollback_failed" | "rollback_unavailable" | "rollback_unhealthy" | "canceled" | "interrupted" | "process_crashed" | "superseded" | "app_disabled" | "internal_error" | "unknown_legacy";
+        /**
+         * @description internal/progress/progress_protocol.go + soak, config_apply
+         * @enum {string}
+         */
+        Phase: "queued" | "downloading" | "validating" | "backing_up" | "installing" | "restarting" | "healthcheck" | "soak" | "rollback" | "config_apply" | "succeeded" | "failed";
         StatusMessage: {
             status: string;
             message?: string;
@@ -608,10 +1231,29 @@ export interface components {
             lastUsedAt?: string | null;
             /** Format: date-time */
             revokedAt?: string | null;
+            kind?: components["schemas"]["TokenKind"];
+            /** @description 003: kosong untuk legacy_full (semua akses, perilaku v1.18.0) */
+            scopes?: components["schemas"]["Scope"][];
+            /** @description 003: id app atau * untuk semua */
+            appIds?: string[];
+            /**
+             * Format: date-time
+             * @description 003: null untuk legacy_full
+             */
+            expiresAt?: string | null;
         };
         ApiTokenCreated: components["schemas"]["ApiToken"] & {
             /** @description Nilai penuh adt_...; hanya ditampilkan sekali */
             token: string;
+            apiToken?: components["schemas"]["ApiToken"];
+        };
+        ApiTokenCreateRequest: {
+            name: string;
+            scopes?: components["schemas"]["Scope"][];
+            /** @description Wajib bersama scopes; id app yang ada atau * untuk semua */
+            appIds?: string[];
+            /** @description Default 30 bila tidak dikirim */
+            expiresInDays?: number;
         };
         /**
          * @description Enum dikonfirmasi eksekutor dari internal/store/queue.go (data-model.md 0)
@@ -651,6 +1293,20 @@ export interface components {
             healthUrl?: string;
             /** @description BARU (FR-045) */
             requireDigest?: boolean;
+            /**
+             * @description BARU (FR-053). Batas tunggu health gate setelah restart.
+             * @default 30
+             */
+            startupTimeoutSec: number;
+            /**
+             * @description BARU (FR-053). Jendela pantau crash-loop setelah sehat; 0 = tanpa soak.
+             * @default 0
+             */
+            soakSec: number;
+            /** @description BARU (FR-057). Id app staging; kosong = tidak ada. */
+            stagingAppId?: string;
+            /** @description BARU (FR-057). Deploy hanya (tag, sha256) yang sudah sukses di staging. */
+            requireStagingPass?: boolean;
             /** @description BARU (FR-144) */
             isSelf?: boolean;
             /** Format: date-time */
@@ -689,6 +1345,14 @@ export interface components {
             hardening?: boolean;
             healthUrl?: string;
             requireDigest?: boolean;
+            /** @description Kosong pada update = tetap; pada create default 30 */
+            startupTimeoutSec?: number;
+            /** @description Kosong pada update = tetap; pada create default 0 */
+            soakSec?: number;
+            /** @description FR-057. Id app staging (app lain yang ada dan tidak punya staging sendiri, bukan diri sendiri); string kosong = hapus pasangan; tidak disebut = tetap (update) atau kosong (create). */
+            stagingAppId?: string;
+            /** @description FR-057. Butuh stagingAppId. Deploy (admin, retry, MCP) hanya untuk tag yang sudah sukses di app staging (soak termasuk); selain itu 409 staging_not_passed. /webhook menjawab 400 staging_not_passed agar enum status WebhookResult tetap. */
+            requireStagingPass?: boolean;
             isSelf?: boolean;
         };
         AppCreateRequest: components["schemas"]["AppFields"] & {
@@ -863,6 +1527,280 @@ export interface components {
             tag?: string;
             error?: string;
             code?: components["schemas"]["ErrorCode"];
+            /** @description BARU 003 (aditif); pada queued dan duplicate (job aktif) */
+            jobId?: string;
+            /** @description BARU 003; /deploy/v1/jobs/<jobId> */
+            statusUrl?: string;
+            /** @description BARU 003; /deploy/v1/jobs/<jobId>/wait */
+            waitUrl?: string;
+        };
+        /** @description BARU 003 (FR-024, FR-027) */
+        JobDetail: {
+            jobId: string;
+            appId: string;
+            appName: string;
+            tag: string;
+            status: components["schemas"]["JobStatus"];
+            terminal: boolean;
+            trigger: components["schemas"]["JobTrigger"];
+            retryOfJobId?: string;
+            phase?: components["schemas"]["Phase"];
+            failureCode?: components["schemas"]["FailureCode"] | null;
+            retryable?: boolean | null;
+            hint?: string | null;
+            rolledBack: boolean;
+            artifactSha256?: string;
+            artifactVerified?: boolean;
+            /** @description token:<id> | session:<userId> | webhook | system */
+            requestedBy?: string;
+            /** @description Ter-redaksi (FR-016); teks tak tepercaya */
+            errorMsg?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+            durationMs?: number | null;
+        };
+        /** @description BARU 003. Untuk deploy token (rahasia webhook): tanpa log, tanpa errorMsg, tanpa path host */
+        DeployJobStatus: {
+            jobId: string;
+            appName: string;
+            tag: string;
+            trigger: components["schemas"]["JobTrigger"];
+            status: components["schemas"]["JobStatus"];
+            terminal: boolean;
+            phase?: components["schemas"]["Phase"];
+            failureCode?: components["schemas"]["FailureCode"] | null;
+            retryable?: boolean | null;
+            hint?: string | null;
+            rolledBack: boolean;
+            artifactSha256?: string;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            startedAt?: string | null;
+            /** Format: date-time */
+            finishedAt?: string | null;
+        };
+        JobSummary: {
+            jobId: string;
+            tag: string;
+            status: components["schemas"]["JobStatus"];
+            trigger: components["schemas"]["JobTrigger"];
+            failureCode?: components["schemas"]["FailureCode"] | null;
+            rolledBack?: boolean;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            finishedAt?: string | null;
+        };
+        ProposalApproveRequest: {
+            /** @description Wajib untuk kelas highest (re-auth) */
+            password?: string;
+        };
+        /** @enum {string} */
+        ProposalStatus: "pending" | "approved" | "rejected" | "expired" | "executed" | "failed";
+        RollbackRequest: {
+            /** @description previous = tag sukses terbaru yang bukan installedTag; atau tag yang pernah sukses di app ini */
+            target: string;
+            /** @description Dicatat di audit (teks bebas dari pemanggil, tak tepercaya). */
+            reason: string;
+        };
+        RollbackAccepted: {
+            /** @enum {string} */
+            status: "queued";
+            /** @description Tag tujuan rollback. */
+            tag: string;
+            jobId: string;
+            /**
+             * @description cache = dari cache rilis lokal (tanpa jaringan); download = diunduh ulang dan dicocokkan dengan sha256 yang tercatat.
+             * @enum {string}
+             */
+            source: "cache" | "download";
+            statusUrl?: string;
+            waitUrl?: string;
+        };
+        ConfigApplyRequest: {
+            envSet?: {
+                [key: string]: string;
+            };
+            envUnset?: string[];
+            /** @description Daftar argumen lengkap (mengganti); tidak ada = tidak diubah. */
+            args?: string[];
+            /**
+             * @description false = tulis konfigurasi tanpa restart layanan (tag config-<n>-norestart).
+             * @default true
+             */
+            restart: boolean;
+        };
+        ConfigApplyAccepted: {
+            /** @enum {string} */
+            status: "queued";
+            /** @description config-<versi>[-norestart] */
+            tag: string;
+            jobId: string;
+            statusUrl?: string;
+            waitUrl?: string;
+        };
+        PreflightCheck: {
+            /** @enum {string} */
+            name: "app_enabled" | "queue_capacity" | "unit_present" | "unit_managed" | "run_as_user_exists" | "release_exists" | "artifact_present" | "artifact_size" | "digest_present" | "elf_magic" | "elf_arch" | "env_drift";
+            ok: boolean;
+            /** @description Kode gagal (mis. app_disabled, queue_full, unit_missing, app_invalid, artifact_not_found, github_auth, download_failed, artifact_too_large, artifact_empty, artifact_digest_missing, artifact_invalid_elf, artifact_arch_mismatch, provider_unsupported); hanya bila ok=false. Rilis app GitLab diperiksa di GitLab (PR #4). */
+            code?: string;
+            /** @description Saran; juga pada ok=true bila ada catatan (unit tulisan tangan, env drift, release tanpa digest). */
+            hint?: string;
+        };
+        PreflightResult: {
+            /** @description true bila semua check yang dikeluarkan ok. */
+            ok: boolean;
+            /** @description Urutan tetap. Check yang bergantung pada check lain yang gagal tidak dikeluarkan. */
+            checks: components["schemas"]["PreflightCheck"][];
+        };
+        Proposal: {
+            proposalId: string;
+            action: components["schemas"]["ProposalAction"];
+            appId?: string;
+            appName?: string;
+            status: components["schemas"]["ProposalStatus"];
+            /** @enum {string} */
+            class: "high" | "highest";
+            /** @description Dirender server dari params kanonik */
+            summary: string;
+            diff: {
+                field: string;
+                from?: string | null;
+                to: string | null;
+                secret?: boolean;
+            }[];
+            /** @description Alasan dari agent; tampilkan sebagai kutipan tak tepercaya */
+            untrustedReason?: string;
+            actionHash?: string;
+            approveUrl?: string;
+            createdBy: {
+                tokenId: string;
+                tokenName: string;
+                agentName?: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            expiresAt: string;
+            /** Format: date-time */
+            decidedAt?: string | null;
+            /** Format: date-time */
+            executedAt?: string | null;
+            failureCode?: string;
+        };
+        AgentContext: {
+            server: {
+                version: string;
+                goos: string;
+                goarch: string;
+                rustTarget?: string;
+                publicUrl?: string;
+                /** @description FR-065; hanya pada detail. true = mendengar alamat non-loopback padahal TRUSTED_PROXY_CIDRS diset */
+                listenExposure?: boolean;
+            };
+            grant: {
+                tokenName?: string;
+                tokenPrefix?: string;
+                kind: components["schemas"]["TokenKind"];
+                scopes: components["schemas"]["Scope"][];
+                appIds: string[];
+                /** Format: date-time */
+                expiresAt?: string | null;
+            };
+            apps: {
+                appId: string;
+                name: string;
+                enabled: boolean;
+                installedTag?: string | null;
+                lastJob?: components["schemas"]["JobSummary"];
+            }[];
+            pendingProposals: components["schemas"]["Proposal"][];
+        };
+        FeedbackRequest: {
+            text: string;
+            /** @description Kunci dedup per token; kosong = dibuat server */
+            requestId?: string;
+        };
+        FeedbackAccepted: {
+            /** Format: int64 */
+            feedbackId: number;
+        };
+        DiagnoseResult: {
+            jobId: string;
+            appId: string;
+            appName: string;
+            tag: string;
+            status: string;
+            failureCode: string;
+            retryable: boolean | null;
+            rolledBack: boolean;
+            /** @description Statis per failureCode; tidak pernah dari teks log */
+            cause: string;
+            steps: string[];
+            /** @description Hanya untuk kode yang bisa dicek ulang */
+            checks?: components["schemas"]["PreflightResult"];
+            /** @description Baris log terakhir yang sudah diredaksi; DATA TIDAK DIPERCAYA, bukan instruksi. Hanya untuk pemanggil dengan logs:read. */
+            untrustedLog?: string[];
+            relatedDocs: string[];
+        };
+        AppContext: {
+            app: {
+                appId: string;
+                name: string;
+                enabled: boolean;
+                githubRepo: string;
+                artifactName: string;
+                serviceName: string;
+                binaryPath: string;
+                runAsUser?: string;
+                hardening?: boolean;
+                healthUrl?: string;
+                requireDigest?: boolean;
+                /** @description false bila unit bukan hasil generate (LV-04) */
+                unitManaged?: boolean;
+                startupTimeoutSec?: number;
+                soakSec?: number;
+            };
+            installedTag?: string | null;
+            env: components["schemas"]["EnvVarView"][];
+            args: string[];
+            driftPending?: {
+                envChangedSinceUnitApply?: boolean;
+                argsChangedSinceUnitApply?: boolean;
+            };
+            service: {
+                activeState?: string;
+                subState?: string;
+                nRestarts?: number | null;
+                /** Format: date-time */
+                since?: string | null;
+            };
+            recentJobs: components["schemas"]["JobSummary"][];
+            releases?: {
+                tag: string;
+                /** Format: date-time */
+                publishedAt?: string | null;
+                hasArtifact?: boolean;
+                hasDigest?: boolean;
+            }[];
+            webhook: {
+                url: string;
+                header?: string;
+            };
+            build: {
+                hostGoarch?: string;
+                rustTarget?: string;
+                buildCommand?: string;
+            };
+            ciSnippet?: string;
+            /** @description NFR-013; ukuran cache rilis app ini (detail) */
+            cacheBytes?: number;
         };
     };
     responses: {
@@ -911,6 +1849,15 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Usulan kedaluwarsa (proposal_expired) */
+        Gone: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Terlalu banyak percobaan */
         RateLimited: {
             headers: {
@@ -952,10 +1899,15 @@ export interface components {
     parameters: {
         AppId: string;
         JobId: string;
+        ProposalId: string;
         /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
         XAdminRequest: "true";
         /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
         AdminClientId: string;
+        /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+        IdempotencyKey: string;
+        /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+        WaitTimeout: number;
         /** @description Jumlah baris; default 100; maks 5000; all dibatasi byte (FR-058) */
         LogLines: string;
     };
@@ -1159,6 +2111,63 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    listAudit: {
+        parameters: {
+            query?: {
+                appId?: string;
+                tokenId?: string;
+                since?: string;
+                until?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getChangelog: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangelogPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listApiTokens: {
         parameters: {
             query?: never;
@@ -1196,9 +2205,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": {
-                    name: string;
-                };
+                "application/json": components["schemas"]["ApiTokenCreateRequest"];
             };
         };
         responses: {
@@ -1444,12 +2451,17 @@ export interface operations {
     };
     deployApp: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description true = jawab apakah deploy tag ini akan lolos (200 PreflightResult, ok=false bila tidak), tanpa membuat job. Body ketat (field tak dikenal = 400). Idempotency-Key diabaikan. Butuh scope deploy dan grant app; diaudit sebagai deploy.preflight. Nilai selain true/false = 400. */
+                dryRun?: boolean;
+            };
             header?: {
                 /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
                 "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
                 /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
                 "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
                 appId: components["parameters"]["AppId"];
@@ -1464,6 +2476,15 @@ export interface operations {
             };
         };
         responses: {
+            /** @description Hanya untuk dryRun=true: hasil preflight, tanpa job. Preflight yang gagal tetap 200 dengan ok=false. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreflightResult"];
+                };
+            };
             /** @description Masuk antrean */
             202: {
                 headers: {
@@ -1474,8 +2495,12 @@ export interface operations {
                         /** @enum {string} */
                         status: "queued";
                         tag: string;
-                        /** @description BARU. ID job yang dibuat. */
-                        jobId?: string;
+                        /** @description ID job yang dibuat (selalu diisi sejak 003, FR-023). */
+                        jobId: string;
+                        /** @description BARU 003; /admin/api/v1/jobs/<jobId> */
+                        statusUrl?: string;
+                        /** @description BARU 003; /admin/api/v1/jobs/<jobId>/wait */
+                        waitUrl?: string;
                     };
                 };
             };
@@ -1483,7 +2508,147 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable); atau staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses (soak termasuk); tidak ada job dibuat */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain (003 FR-029a) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["QueueFull"];
+        };
+    };
+    rollbackApp: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackRequest"];
+            };
+        };
+        responses: {
+            /** @description Masuk antrean */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollbackAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description duplicate: rollback ke tag ini sudah antre/berjalan (activeJobId); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["QueueFull"];
+        };
+    };
+    applyAppConfig: {
+        parameters: {
+            query?: {
+                dryRun?: boolean;
+            };
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description dryRun=true atau tidak ada perubahan: diff, tanpa job */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigChangeResult"];
+                };
+            };
+            /** @description Masuk antrean */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigApplyAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description unit_unmanaged: unit file yang bukan buatan alat ini sudah ada; atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["QueueFull"];
         };
     };
@@ -1571,7 +2736,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        envVars: components["schemas"]["EnvVar"][];
+                        envVars: components["schemas"]["EnvVarView"][];
                     };
                 };
             };
@@ -1610,11 +2775,83 @@ export interface operations {
                     "application/json": {
                         /** @enum {string} */
                         status: "updated";
-                        envVars: components["schemas"]["EnvVar"][];
+                        /** @description Sesi/legacy_full: EnvVar (v1). Token scoped: EnvVarView tanpa nilai secret (003 NC-38). */
+                        envVars: (components["schemas"]["EnvVar"] | components["schemas"]["EnvVarView"])[];
                     };
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchAppEnv: {
+        parameters: {
+            query?: {
+                dryRun?: boolean;
+            };
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EnvPatchRequest"];
+            };
+        };
+        responses: {
+            /** @description OK (atau diff bila dryRun) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigChangeResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    revealAppEnvSecret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+            };
+            path: {
+                appId: components["parameters"]["AppId"];
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        name: string;
+                        value: string;
+                    };
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -1921,8 +3158,515 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            /** @description Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             503: components["responses"]["QueueFull"];
+        };
+    };
+    getAgentContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentContext"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    getAppContext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppContext"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    diagnoseApp: {
+        parameters: {
+            query?: {
+                /** @description Job gagal tertentu milik app ini; job app lain = 404 */
+                jobId?: string;
+            };
+            header?: never;
+            path: {
+                appId: components["parameters"]["AppId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiagnoseResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    submitFeedback: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+                /** @description BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat). */
+                "X-Admin-Client"?: components["parameters"]["AdminClientId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackRequest"];
+            };
+        };
+        responses: {
+            /** @description requestId yang sama sudah tersimpan: id yang sama, tidak ada catatan baru */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackAccepted"];
+                };
+            };
+            /** @description Tersimpan */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackAccepted"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description rate_limited: lebih dari 10 catatan per jam dari kredensial ini */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listProposals: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ProposalStatus"];
+                appId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        proposals: components["schemas"]["Proposal"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposalCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Dibuat */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getProposal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    approveProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProposalApproveRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+        };
+    };
+    rejectProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    executeProposal: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                proposalId: components["parameters"]["ProposalId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dieksekusi */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        proposal: components["schemas"]["Proposal"];
+                        result?: Record<string, never>;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+        };
+    };
+    planManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManifestPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Plan dibuat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestPlan"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    applyManifest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManifestApplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Diterapkan */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManifestApplyResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            410: components["responses"]["Gone"];
+        };
+    };
+    listOutgoingWebhooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        webhooks: components["schemas"]["OutgoingWebhook"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createOutgoingWebhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OutgoingWebhookCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Dibuat */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        webhook: components["schemas"]["OutgoingWebhook"];
+                        /** @description Kunci HMAC, ditampilkan sekali */
+                        secret: string;
+                        secretShownOnce?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    deleteOutgoingWebhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Wajib bernilai true untuk mutasi berbasis cookie (CSRF, FR-011). Tidak diperlukan untuk token API. */
+                "X-Admin-Request"?: components["parameters"]["XAdminRequest"];
+            };
+            path: {
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dihapus */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OutgoingWebhook"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    waitJob: {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status saat kembali; header X-Wait-Timeout true bila belum terminal */
+            200: {
+                headers: {
+                    "X-Wait-Timeout"?: "true" | "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
     cancelJob: {
@@ -2230,10 +3974,33 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    webhookDeploy: {
+    getAgentOperationsGuide: {
         parameters: {
             query?: never;
             header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Panduan dalam markdown */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+        };
+    };
+    webhookDeploy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict. */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -2263,7 +4030,7 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResult"];
                 };
             };
-            /** @description Tag kosong/tidak valid */
+            /** @description Tag kosong/tidak valid; atau code staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses, tidak ada job dibuat. Dijawab 400 (bukan 409 seperti API admin) agar enum status WebhookResult tetap. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -2274,6 +4041,24 @@ export interface operations {
             };
             /** @description Secret salah */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResult"];
+                };
+            };
+            /** @description BARU 003: idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookResult"];
+                };
+            };
+            /** @description BARU 003: idempotency_conflict (Idempotency-Key sama, tag lain) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2308,6 +4093,61 @@ export interface operations {
                     "application/json": components["schemas"]["WebhookResult"];
                 };
             };
+        };
+    };
+    deployTokenGetJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployJobStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
+        };
+    };
+    deployTokenWaitJob: {
+        parameters: {
+            query?: {
+                /** @description BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true. */
+                timeout?: components["parameters"]["WaitTimeout"];
+            };
+            header?: never;
+            path: {
+                jobId: components["parameters"]["JobId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status saat kembali; X-Wait-Timeout true bila belum terminal */
+            200: {
+                headers: {
+                    "X-Wait-Timeout"?: "true" | "false";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployJobStatus"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["RateLimited"];
         };
     };
 }

@@ -73,6 +73,16 @@ jobs:
       - name: Verify llms.txt is in sync with routes and docs
         run: make llms-check
 
+      # A release needs its entry in docs/changelog.md, with a date (addendum 003-C, FR-C04).
+      # On workflow_dispatch GITHUB_REF_NAME is a branch, so fall back to `git describe`.
+      - name: Verify docs/changelog.md has the release entry
+        run: |
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            make changelog-check VERSION="${GITHUB_REF_NAME}"
+          else
+            make changelog-check
+          fi
+
       - name: Run tests
         run: make test
 

@@ -57,6 +57,31 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("gitlab: %s returned status %d", e.Op, e.StatusCode)
 }
 
+// HTTPStatus is the status the deploy classifies (003 failure codes): 404 is a release or project
+// GitLab does not have (artifact_not_found). Any other status reports 0: the failure codes have no
+// provider-neutral credential code and github_auth would send the owner to the GitHub token, so a
+// GitLab 401/403 stays a download failure whose message names GitLab.
+func (e *StatusError) HTTPStatus() int {
+	if e.StatusCode == http.StatusNotFound {
+		return http.StatusNotFound
+	}
+	return 0
+}
+
+// assetNotFoundError is a release that exists without the requested asset link.
+type assetNotFoundError struct{ tag, artifact string }
+
+func (e *assetNotFoundError) Error() string {
+	return fmt.Sprintf("gitlab: release %s has no asset named %s", e.tag, e.artifact)
+}
+
+// HTTPStatus reports a missing asset as 404 (artifact_not_found).
+func (e *assetNotFoundError) HTTPStatus() int { return http.StatusNotFound }
+
+// AssetMissing tells the deploy that the release exists and only the asset is missing, so a
+// webhook deploy waits for the upload (003 FR-067), as for GitHub.
+func (e *assetNotFoundError) AssetMissing() bool { return true }
+
 // Release is a reduced view of a GitLab release: only the fields callers need.
 type Release struct {
 	TagName string
@@ -289,7 +314,7 @@ func (c *Client) ArtifactDownload(ctx context.Context, repo, tag, artifact strin
 	}
 	link, ok := pickAssetLink(rel.Assets.Links, artifact)
 	if !ok {
-		return "", nil, fmt.Errorf("gitlab: release %s has no asset named %s", tag, artifact)
+		return "", nil, &assetNotFoundError{tag: tag, artifact: artifact}
 	}
 	dl := link.DirectAssetURL
 	if dl == "" {

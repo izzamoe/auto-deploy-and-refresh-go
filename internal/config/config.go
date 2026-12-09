@@ -42,6 +42,27 @@ type ServiceConfig struct {
 	// realtime service topic (specs/002 Q-3=A): SERVICE_WATCH_INTERVAL, a Go duration
 	// ("5s") or whole seconds ("5"); default 5 s, kept within 2 s..60 s.
 	ServiceWatchInterval time.Duration
+	// LegacyTokenCreate (LEGACY_TOKEN_CREATE, default true in this release): POST /tokens
+	// without scopes still creates a legacy_full token (v1.18.0 behaviour, 003 HANDOFF
+	// §6b.3). false: a new token must carry scopes (400 scopes_required).
+	LegacyTokenCreate bool
+	// AppEnvDir (APP_ENV_DIR, default /etc/auto-deploy/env, Q10): one 0600 env file per
+	// generated unit; the unit points to it with EnvironmentFile= (003 FR-014).
+	AppEnvDir string
+	// AuditRetentionDays (AUDIT_RETENTION_DAYS, default 90, Q15): audit rows older than
+	// this are deleted by the hourly sweeper (003 FR-020).
+	AuditRetentionDays int
+	// Job wait (003 FR-026, Q5, Q16): JOB_WAIT_MAX_HOLD (default 25 s, at most 40 s: under
+	// the 45 s write timeout), JOB_WAIT_PER_CREDENTIAL (4), JOB_WAIT_GLOBAL (32).
+	JobWaitMaxHold       time.Duration
+	JobWaitPerCredential int
+	JobWaitGlobal        int
+	// ArtifactWait (ARTIFACT_WAIT_SEC, default 120, 0 = off, Q20): how long a webhook deploy
+	// waits for a release asset that is still being uploaded (003 FR-067).
+	ArtifactWait time.Duration
+	// ReleaseCachePerApp (RELEASE_CACHE_PER_APP, default 3, 0 = off, R-H1): how many released
+	// binaries per app are kept on disk for an offline rollback (003 FR-045, NFR-013).
+	ReleaseCachePerApp int
 }
 
 // Bounds of SERVICE_WATCH_INTERVAL (data-model.md "ServiceWatcher").
@@ -91,6 +112,47 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		return nil, err
 	}
 
+	legacyTokenCreate, err := parseBoolEnv("LEGACY_TOKEN_CREATE", true)
+	if err != nil {
+		return nil, err
+	}
+
+	retention, err := strconv.Atoi(envOrDefault("AUDIT_RETENTION_DAYS", "90"))
+	if err != nil || retention < 1 {
+		return nil, fmt.Errorf("AUDIT_RETENTION_DAYS must be a positive number of days, got %q", os.Getenv("AUDIT_RETENTION_DAYS"))
+	}
+
+	waitHold, err := time.ParseDuration(envOrDefault("JOB_WAIT_MAX_HOLD", "25s"))
+	if err != nil || waitHold <= 0 {
+		return nil, fmt.Errorf("JOB_WAIT_MAX_HOLD must be a positive duration such as 25s, got %q", os.Getenv("JOB_WAIT_MAX_HOLD"))
+	}
+	if waitHold > 40*time.Second {
+		waitHold = 40 * time.Second // the server's write timeout is 45 s
+	}
+	waitPerCred, err := strconv.Atoi(envOrDefault("JOB_WAIT_PER_CREDENTIAL", "4"))
+	if err != nil || waitPerCred < 1 {
+		return nil, fmt.Errorf("JOB_WAIT_PER_CREDENTIAL must be a positive number, got %q", os.Getenv("JOB_WAIT_PER_CREDENTIAL"))
+	}
+	waitGlobal, err := strconv.Atoi(envOrDefault("JOB_WAIT_GLOBAL", "32"))
+	if err != nil || waitGlobal < 1 {
+		return nil, fmt.Errorf("JOB_WAIT_GLOBAL must be a positive number, got %q", os.Getenv("JOB_WAIT_GLOBAL"))
+	}
+
+	artifactWaitSec, err := strconv.Atoi(envOrDefault("ARTIFACT_WAIT_SEC", "120"))
+	if err != nil || artifactWaitSec < 0 {
+		return nil, fmt.Errorf("ARTIFACT_WAIT_SEC must be a number of seconds (0 = off), got %q", os.Getenv("ARTIFACT_WAIT_SEC"))
+	}
+
+	cachePerApp, err := strconv.Atoi(envOrDefault("RELEASE_CACHE_PER_APP", "3"))
+	if err != nil || cachePerApp < 0 {
+		return nil, fmt.Errorf("RELEASE_CACHE_PER_APP must be a number of releases per app (0 = off), got %q", os.Getenv("RELEASE_CACHE_PER_APP"))
+	}
+
+	appEnvDir := envOrDefault("APP_ENV_DIR", "/etc/auto-deploy/env")
+	if !filepath.IsAbs(appEnvDir) {
+		return nil, fmt.Errorf("APP_ENV_DIR must be an absolute path, got %q", appEnvDir)
+	}
+
 	watchInterval, err := ParseServiceWatchInterval(os.Getenv("SERVICE_WATCH_INTERVAL"))
 	if err != nil {
 		if !lenientWatch {
@@ -114,6 +176,14 @@ func loadServiceConfig(lenientWatch bool) (*ServiceConfig, error) {
 		TrustedProxyCIDRs: trusted,
 
 		ServiceWatchInterval: watchInterval,
+		LegacyTokenCreate:    legacyTokenCreate,
+		AppEnvDir:            filepath.Clean(appEnvDir),
+		AuditRetentionDays:   retention,
+		JobWaitMaxHold:       waitHold,
+		JobWaitPerCredential: waitPerCred,
+		JobWaitGlobal:        waitGlobal,
+		ArtifactWait:         time.Duration(artifactWaitSec) * time.Second,
+		ReleaseCachePerApp:   cachePerApp,
 	}, nil
 }
 

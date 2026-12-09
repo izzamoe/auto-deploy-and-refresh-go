@@ -20,7 +20,13 @@ const (
 	ProgressStageInstalling  = "installing"
 	ProgressStageRestarting  = "restarting"
 	ProgressStageHealthcheck = "healthcheck"
-	ProgressStageRollback    = "rollback"
+	// ProgressStageSoak is the window after a healthy start in which the service is
+	// still watched for a crash loop (003 J, FR-053); the job stays in progress.
+	ProgressStageSoak     = "soak"
+	ProgressStageRollback = "rollback"
+	// ProgressStageConfigApply is the phase of a job with trigger config (003 K): the env file
+	// and the unit are being written.
+	ProgressStageConfigApply = "config_apply"
 	ProgressStageSucceeded   = "succeeded"
 	ProgressStageFailed      = "failed"
 
@@ -39,7 +45,9 @@ var (
 		ProgressStageInstalling:  {},
 		ProgressStageRestarting:  {},
 		ProgressStageHealthcheck: {},
+		ProgressStageSoak:        {},
 		ProgressStageRollback:    {},
+		ProgressStageConfigApply: {},
 		ProgressStageSucceeded:   {},
 		ProgressStageFailed:      {},
 	}

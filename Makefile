@@ -1,4 +1,4 @@
-.PHONY: dev build build-arm64 build-linux-amd64 build-linux-arm64 package-release release release-validate-local vet clean test admin-ui lint llms llms-check \
+.PHONY: dev build build-arm64 build-linux-amd64 build-linux-arm64 package-release release release-validate-local vet clean test admin-ui lint llms llms-check changelog-check \
 	fe-install fe-typecheck fe-test api-types-install api-types api-types-check vuln e2e ci
 
 GOVULNCHECK_VERSION := v1.10.0
@@ -63,13 +63,21 @@ llms-check:
 	@tmp=$$(mktemp -d) && \
 	go run ./cmd/llmsgen -root . -out "$$tmp" && \
 	if ! diff -u internal/llmstxt/llms.txt "$$tmp/llms.txt" || \
-	   ! diff -u internal/llmstxt/llms-full.txt "$$tmp/llms-full.txt"; then \
+	   ! diff -u internal/llmstxt/llms-full.txt "$$tmp/llms-full.txt" || \
+	   ! diff -u internal/llmstxt/agent-operations.md "$$tmp/agent-operations.md"; then \
 		rm -rf "$$tmp"; \
 		echo "llms.txt is stale — run 'make llms' and commit the result." >&2; \
 		exit 1; \
 	fi; \
 	rm -rf "$$tmp"; \
 	echo "llms.txt is up to date."
+
+# Release gate for docs/changelog.md (addendum 003-C, FR-C04): the file must parse, and when
+# VERSION names a tag (vX.Y.Z, vX.Y.Z-N-gHASH) the file must hold that version's entry; an
+# exact tag needs a dated entry (not TBD). An untagged VERSION (dev, a bare commit) only checks
+# that the file parses.
+changelog-check:
+	go run ./cmd/changelogcheck -file docs/changelog.md -version "$(VERSION)"
 
 vet:
 	go vet ./...
@@ -126,7 +134,7 @@ api-types-check: api-types-install
 # only when a local baseline exists (it is not committed, Q-25). `perf` (T104) is never run here.
 # 002 T087: `realtime` too, latency block included (local; the CI skips it, RV2-15).
 e2e:
-	npx playwright test --project=smoke --project=routing --project=session --project=a11y --project=realtime
+	npx playwright test --project=smoke --project=routing --project=session --project=a11y --project=realtime --project=approvals --project=changelog
 	@if ls tests/visual.spec.ts-snapshots/*.png >/dev/null 2>&1; then \
 		npx playwright test --project=visual; \
 	else \
@@ -134,4 +142,4 @@ e2e:
 	fi
 
 # Full local gate, same order as CI.
-ci: llms-check vet test vuln fe-install fe-typecheck fe-test api-types-check build e2e
+ci: llms-check changelog-check vet test vuln fe-install fe-typecheck fe-test api-types-check build e2e

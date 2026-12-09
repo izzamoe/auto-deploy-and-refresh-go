@@ -27,6 +27,7 @@ interface Props {
   cancelLabel?: string;
   onConfirm: () => void;
   busy?: boolean;
+  confirmVariant?: "destructive" | "default";
   children?: ReactNode;
 }
 

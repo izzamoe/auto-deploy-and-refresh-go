@@ -1,7 +1,7 @@
 // Shared helpers of the Playwright specs (T094/T095). The server, the generated admin
 // account and the signed-in session come from playwright/global-setup.js.
 import path from 'node:path';
-import { expect } from '@playwright/test';
+import { expect, request as playwrightRequest } from '@playwright/test';
 import type { APIRequestContext, BrowserContext, Page } from '@playwright/test';
 
 export const STORAGE_STATE = path.resolve(__dirname, '..', 'playwright', '.auth', 'admin.json');
@@ -111,3 +111,47 @@ export function countApi(page: Page) {
 
 /** The routes of the admin (static export, trailing slash). */
 export const STATIC_ROUTES = ['/', '/apps/', '/apps/new/', '/history/', '/settings/github/', '/settings/telegram/', '/logs/', '/account/'];
+
+export interface SeededProposal {
+  proposalId: string;
+  action: string;
+  class: 'high' | 'highest';
+}
+
+/**
+ * Makes proposals the way an agent does (003 F): the signed-in session creates a scoped token,
+ * and that token (a fresh context with no cookie) proposes. Nothing is executed: the owner's
+ * decision is what the tests exercise. Returns the proposals in the order given.
+ */
+export async function seedProposals(
+  session: APIRequestContext,
+  app: { id: string },
+  specs: Array<{ action: 'service.stop' | 'webhook_secret.rotate' | 'app.delete'; reason: string }>,
+): Promise<SeededProposal[]> {
+  const made = await session.post(`${baseURL()}/admin/api/v1/tokens`, {
+    headers: browserHeaders(),
+    data: { name: `pw-agent-${Date.now()}`, scopes: ['dangerous', 'apps:read'], appIds: [app.id], expiresInDays: 1 },
+  });
+  expect(made.status()).toBe(201);
+  const { token } = (await made.json()) as { token: string };
+  const agent = await playwrightRequest.newContext({ storageState: EMPTY_STATE, extraHTTPHeaders: { Authorization: `Bearer ${token}` } }); // no cookie: a session would win over the token
+  try {
+    const out: SeededProposal[] = [];
+    for (const spec of specs) {
+      const res = await agent.post(`${baseURL()}/admin/api/v1/proposals`, { data: { action: spec.action, appId: app.id, params: {}, reason: spec.reason } });
+      expect(res.status(), await res.text()).toBe(201);
+      const body = (await res.json()) as SeededProposal;
+      out.push({ proposalId: body.proposalId, action: body.action, class: body.class });
+    }
+    return out;
+  } finally {
+    await agent.dispose();
+  }
+}
+
+/** The proposal as the owner's session sees it. */
+export async function getProposal(session: APIRequestContext, id: string): Promise<{ status: string }> {
+  const res = await session.get(`${baseURL()}/admin/api/v1/proposals/${encodeURIComponent(id)}`);
+  expect(res.status()).toBe(200);
+  return (await res.json()) as { status: string };
+}

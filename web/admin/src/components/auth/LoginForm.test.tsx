@@ -80,10 +80,21 @@ describe("LoginForm (FR-015, FR-008, open redirect)", () => {
     installFetch({
       "POST /admin/api/v1/session": () => ({ status: 429, body: errorBody("rate_limited"), headers: { "Retry-After": "45" } }),
     });
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }); // only the countdown; findBy keeps real timers
+    // All timers are fake, so nothing here depends on real time or machine load. The earlier
+    // version faked only setInterval and relied on findBy's real timers, which raced with the
+    // passive effect that starts the countdown: under load advanceTimersByTime ran before the
+    // interval existed. The response is awaited explicitly: act() flushes the fetch promise
+    // chain and the effects without moving the clock.
+    vi.useFakeTimers();
     mount(null);
     fill();
-    expect(await screen.findByText("Terlalu banyak percobaan masuk. Coba lagi dalam 45 detik.")).toBeInTheDocument();
+    const lockout = "Terlalu banyak percobaan masuk. Coba lagi dalam 45 detik.";
+    for (let i = 0; i < 50 && !screen.queryByText(lockout); i++) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+    expect(screen.getByText(lockout)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Masuk" })).toBeDisabled();
 
     act(() => {

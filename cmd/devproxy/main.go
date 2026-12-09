@@ -26,6 +26,7 @@ var backendPrefixes = []string{
 	"/admin/api/",
 	"/admin/events/",
 	"/webhook",
+	"/deploy/v1/", // 003: CI job status/wait with the webhook secret
 	"/llms.txt",
 	"/llms-full.txt",
 }

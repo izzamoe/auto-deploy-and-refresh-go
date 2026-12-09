@@ -1,6 +1,7 @@
 "use client";
 
 import "@/i18n/id/form";
+import "@/i18n/id/errors003"; // 003 error codes this page can show (SC-007d: not in core)
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import { AppForm } from "@/components/forms/AppForm";

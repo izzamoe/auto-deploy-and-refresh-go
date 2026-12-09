@@ -1,0 +1,44 @@
+[
+  {
+    "action": "app.delete",
+    "appId": "a1b2c3",
+    "params": {},
+    "target": "fp-1",
+    "canonical": "{\"action\":\"app.delete\",\"appId\":\"a1b2c3\",\"params\":{},\"target\":\"fp-1\",\"v\":1}",
+    "sha256": "35fd1375ac804e002a144eead0482abea83fe5997860ad5230ccbf7b84984240"
+  },
+  {
+    "action": "env.secret_set",
+    "appId": "a1b2c3",
+    "params": {
+      "name": "API_TOKEN",
+      "fingerprint": "sha256:0123456789ab"
+    },
+    "target": "fp-2",
+    "canonical": "{\"action\":\"env.secret_set\",\"appId\":\"a1b2c3\",\"params\":{\"fingerprint\":\"sha256:0123456789ab\",\"name\":\"API_TOKEN\"},\"target\":\"fp-2\",\"v\":1}",
+    "sha256": "574b27808f16e0cfc95a22ac6eec5644c7508b163e91b677df04815f9149c8bf"
+  },
+  {
+    "action": "github.config",
+    "appId": null,
+    "params": {
+      "owner": "acme",
+      "tokenFingerprint": "sha256:feedfacecafe"
+    },
+    "target": "fp-3",
+    "canonical": "{\"action\":\"github.config\",\"appId\":null,\"params\":{\"owner\":\"acme\",\"tokenFingerprint\":\"sha256:feedfacecafe\"},\"target\":\"fp-3\",\"v\":1}",
+    "sha256": "4203ab59bbeeea9e60d952da2c372832f05d7445b728227f35d3ec34a35124ac"
+  },
+  {
+    "action": "app.create",
+    "appId": null,
+    "params": {
+      "name": "café",
+      "serviceName": "cafe.service",
+      "binaryPath": "/opt/cafe/cafe"
+    },
+    "target": "fp-4",
+    "canonical": "{\"action\":\"app.create\",\"appId\":null,\"params\":{\"binaryPath\":\"/opt/cafe/cafe\",\"name\":\"café\",\"serviceName\":\"cafe.service\"},\"target\":\"fp-4\",\"v\":1}",
+    "sha256": "6e7d06832f1eab6b2830ee7f42bdf1da390d0ba01f3730336c5d1c22bf18668a"
+  }
+]

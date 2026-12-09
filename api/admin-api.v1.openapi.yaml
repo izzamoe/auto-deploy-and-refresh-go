@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: auto-deploy admin API
-  version: "1.0.0"
+  version: "1.1.0"
   description: "Kontrak API admin v1 auto-deploy (fitur 001). Semua respons error memakai skema Error. Bentuk respons sukses mempertahankan bentuk HEAD 7c385e8 (admin_api.go) kecuali yang ditandai BARU."
 servers:
   - url: /
@@ -16,6 +16,9 @@ tags:
   - name: system
   - name: stats
   - name: webhook
+  - name: deploy-token
+  - name: proposals
+  - name: manifests
 security:
   - sessionCookie: []
   - bearerToken: []
@@ -144,6 +147,45 @@ paths:
               schema: { $ref: "#/components/schemas/StatusMessage" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/api/v1/audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      summary: "BARU 003: audit append-only (sesi atau token scope audit:read; token scoped hanya baris app-nya; FR-019). Kursor = id menurun."
+      parameters:
+        - { name: appId, in: query, required: false, schema: { type: string } }
+        - { name: tokenId, in: query, required: false, schema: { type: string } }
+        - { name: since, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: until, in: query, required: false, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/changelog:
+    get:
+      tags: [changelog]
+      operationId: getChangelog
+      summary: "BARU (addendum 003-C, FR-C02): catatan rilis yang tertanam di biner (docs/changelog.md), versi terbaru dulu, per halaman; sesi atau token scope apps:read. Kursor = indeks halaman berikutnya."
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChangelogPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/api/v1/tokens:
     get:
       tags: [tokens]
@@ -165,7 +207,7 @@ paths:
     post:
       tags: [tokens]
       operationId: createApiToken
-      summary: "Buat token API; nilai penuh dikembalikan sekali"
+      summary: "Buat token API; nilai penuh dikembalikan sekali. 003 DIPERLUAS: scopes, appIds, expiresInDays -> token scoped (FR-001, FR-006). Tanpa scopes -> token legacy_full selama LEGACY_TOKEN_CREATE tidak false (default true di rilis ini); bila false -> 400 validation_failed dengan errors[].code scopes_required. Body ketat (field tak dikenal -> 400)."
       parameters:
         - $ref: "#/components/parameters/XAdminRequest"
         - $ref: "#/components/parameters/AdminClientId"
@@ -173,11 +215,7 @@ paths:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [name]
-              properties:
-                name: { type: string, minLength: 1, maxLength: 64 }
+            schema: { $ref: "#/components/schemas/ApiTokenCreateRequest" }
       responses:
         "201":
           description: Token dibuat
@@ -351,10 +389,16 @@ paths:
     post:
       tags: [apps]
       operationId: deployApp
-      summary: "Deploy manual; tag tidak valid = 400 invalid_tag (B15)"
+      summary: "Deploy manual; tag tidak valid = 400 invalid_tag (B15); Idempotency-Key opsional (003 FR-029a). ?dryRun=true = preflight tanpa job (003 FR-047, FR-048)."
       parameters:
         - $ref: "#/components/parameters/XAdminRequest"
         - $ref: "#/components/parameters/AdminClientId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: dryRun
+          in: query
+          required: false
+          description: "true = jawab apakah deploy tag ini akan lolos (200 PreflightResult, ok=false bila tidak), tanpa membuat job. Body ketat (field tak dikenal = 400). Idempotency-Key diabaikan. Butuh scope deploy dan grant app; diaudit sebagai deploy.preflight. Nilai selain true/false = 400."
+          schema: { type: boolean, default: false }
       requestBody:
         required: true
         content:
@@ -365,22 +409,121 @@ paths:
               properties:
                 tag: { type: string, minLength: 1 }
       responses:
+        "200":
+          description: "Hanya untuk dryRun=true: hasil preflight, tanpa job. Preflight yang gagal tetap 200 dengan ok=false."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PreflightResult" }
         "202":
           description: Masuk antrean
           content:
             application/json:
               schema:
                 type: object
-                required: [status, tag]
+                required: [status, tag, jobId]
                 properties:
                   status: { type: string, enum: [queued] }
                   tag: { type: string }
-                  jobId: { type: string, description: "BARU. ID job yang dibuat." }
+                  jobId: { type: string, description: "ID job yang dibuat (selalu diisi sejak 003, FR-023)." }
+                  statusUrl: { type: string, description: "BARU 003; /admin/api/v1/jobs/<jobId>" }
+                  waitUrl: { type: string, description: "BARU 003; /admin/api/v1/jobs/<jobId>/wait" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409":
+          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable); atau staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses (soak termasuk); tidak ada job dibuat"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain (003 FR-029a)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/QueueFull" }
+  /admin/api/v1/apps/{appId}/rollback:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+    post:
+      tags: [apps]
+      operationId: rollbackApp
+      summary: "BARU 003: rollback ke previous atau tag yang pernah sukses di app ini (scope deploy; FR-044). Job trigger=rollback lewat health gate; sumber binary dari cache rilis bila sha256-nya cocok, kalau tidak diunduh ulang dan harus cocok dengan sha256 yang tercatat (FR-045). Target yang tidak pernah sukses / sedang terpasang = 400 rollback_target_invalid."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RollbackRequest" }
+      responses:
+        "202":
+          description: Masuk antrean
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RollbackAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "duplicate: rollback ke tag ini sudah antre/berjalan (activeJobId); atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503": { $ref: "#/components/responses/QueueFull" }
+  /admin/api/v1/apps/{appId}/config/apply:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+    post:
+      tags: [apps]
+      operationId: applyAppConfig
+      summary: "BARU 003: terapkan env + argumen secara atomik sebagai satu job trigger=config (scope config:write; FR-049). Berurutan dengan deploy pada app yang sama; unit file ditulis ulang dan layanan di-restart (kecuali restart=false), dengan rollback otomatis ke konfigurasi sebelumnya bila gagal health. Token scoped yang menyentuh var secret -> 403 approval_required. ?dryRun=true -> diff tanpa job; tanpa perubahan juga 200 tanpa job."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: dryRun
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigApplyRequest" }
+      responses:
+        "200":
+          description: "dryRun=true atau tidak ada perubahan: diff, tanpa job"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigChangeResult" }
+        "202":
+          description: Masuk antrean
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigApplyAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: "unit_unmanaged: unit file yang bukan buatan alat ini sudah ada; atau idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          description: "idempotency_conflict: Idempotency-Key sudah dipakai untuk permintaan lain"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
   /admin/api/v1/apps/{appId}/cancel:
     parameters:
@@ -434,6 +577,7 @@ paths:
     get:
       tags: [apps]
       operationId: getAppEnv
+      summary: "003 DIPERLUAS: setiap item membawa secret/set/fingerprint. value var secret = null HANYA untuk token kind=scoped (FR-011); sesi dan token legacy_full tetap menerima value seperti v1.18.0 (NFR-011, FR-007, Q22)"
       responses:
         "200":
           description: Environment variables app
@@ -445,7 +589,7 @@ paths:
                 properties:
                   envVars:
                     type: array
-                    items: { $ref: "#/components/schemas/EnvVar" }
+                    items: { $ref: "#/components/schemas/EnvVarView" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
     put:
@@ -478,8 +622,66 @@ paths:
                   status: { type: string, enum: [updated] }
                   envVars:
                     type: array
-                    items: { $ref: "#/components/schemas/EnvVar" }
+                    description: "Sesi/legacy_full: EnvVar (v1). Token scoped: EnvVarView tanpa nilai secret (003 NC-38)."
+                    items:
+                      anyOf:
+                        - $ref: "#/components/schemas/EnvVar"
+                        - $ref: "#/components/schemas/EnvVarView"
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      tags: [apps]
+      operationId: patchAppEnv
+      summary: "BARU 003: set/unset parsial (FR-012); body ketat. Token scoped yang menyentuh var secret (atau menurunkan penanda secret) -> 403 approval_required (FR-013). ?dryRun=true -> diff tanpa menyimpan."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+        - name: dryRun
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EnvPatchRequest" }
+      responses:
+        "200":
+          description: OK (atau diff bila dryRun)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigChangeResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/apps/{appId}/env/{name}/reveal:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+    post:
+      tags: [apps]
+      operationId: revealAppEnvSecret
+      summary: "BARU 003: sesi saja (token apa pun -> 403): nilai satu var secret; diaudit app.secret_revealed tanpa nilai (FR-011, Q14). Var tidak ada atau bukan secret -> 404."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name, value]
+                properties:
+                  name: { type: string }
+                  value: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -582,6 +784,7 @@ paths:
     post:
       tags: [apps]
       operationId: applyServiceUnit
+      summary: "003 DIPERLUAS: unit memakai EnvironmentFile=<APP_ENV_DIR>/<unit>.env (0600, FR-014); env/args yang gagal dimuat -> 500 tanpa menulis unit (FR-064); unit tulisan tangan -> 409 unit_unmanaged dengan hint (FR-061); token scoped -> 403 approval_required (service_unit.apply)."
       parameters:
         - $ref: "#/components/parameters/XAdminRequest"
         - $ref: "#/components/parameters/AdminClientId"
@@ -709,8 +912,367 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
+        "409":
+          description: "Tag sedang aktif: code duplicate, activeJobId = job yang pending/berjalan (003 FR-023)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "503": { $ref: "#/components/responses/QueueFull" }
+  /admin/api/v1/context:
+    get:
+      tags: [agent]
+      operationId: getAgentContext
+      summary: "Grant token pemanggil dan orientasi (FR-038; MCP autodeploy_get_context). Scope: token valid apa pun."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentContext" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /admin/api/v1/apps/{appId}/context:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+    get:
+      tags: [agent]
+      operationId: getAppContext
+      summary: "Konteks lengkap satu app untuk agent (scope apps:read; FR-038)"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AppContext" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/apps/{appId}/diagnose:
+    parameters:
+      - $ref: "#/components/parameters/AppId"
+    get:
+      tags: [agent]
+      operationId: diagnoseApp
+      summary: "BARU 003: penjelasan deploy gagal dari tabel kode kegagalan tetap (scope apps:read; FR-040; MCP autodeploy_diagnose_failed_deploy). Tanpa jobId = deploy gagal terakhir app. Sebab dan langkah selalu statis per kode, tidak pernah diambil dari teks log; baris log (untrustedLog) hanya untuk pemanggil yang boleh membaca log (logs:read)."
+      parameters:
+        - name: jobId
+          in: query
+          required: false
+          schema: { type: string }
+          description: "Job gagal tertentu milik app ini; job app lain = 404"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagnoseResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/feedback:
+    post:
+      tags: [agent]
+      operationId: submitFeedback
+      summary: "BARU 003: tinggalkan catatan untuk pemilik (token valid apa pun; FR-060; MCP autodeploy_submit_feedback). Disimpan sekali per (token, requestId), diredaksi, paling banyak 10 per jam per token; baris audit hanya memuat id, bukan teks."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FeedbackRequest" }
+      responses:
+        "200":
+          description: "requestId yang sama sudah tersimpan: id yang sama, tidak ada catatan baru"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeedbackAccepted" }
+        "201":
+          description: Tersimpan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeedbackAccepted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429":
+          description: "rate_limited: lebih dari 10 catatan per jam dari kredensial ini"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /admin/api/v1/proposals:
+    get:
+      tags: [proposals]
+      operationId: listProposals
+      summary: "Daftar usulan (sesi: semua; token: buatannya sendiri)"
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ProposalStatus" }
+        - { name: appId, in: query, required: false, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposals]
+                properties:
+                  proposals:
+                    type: array
+                    items: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [proposals]
+      operationId: createProposal
+      summary: "Buat usulan aksi berbahaya (token scoped dengan dangerous atau secrets:write; FR-030..FR-032)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProposalCreateRequest" }
+      responses:
+        "201":
+          description: Dibuat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/proposals/{proposalId}:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+    get:
+      tags: [proposals]
+      operationId: getProposal
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/proposals/{proposalId}/approve:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+      - $ref: "#/components/parameters/XAdminRequest"
+    post:
+      tags: [proposals]
+      operationId: approveProposal
+      summary: "Sesi saja + CSRF; kelas highest butuh password (FR-033)"
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProposalApproveRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /admin/api/v1/proposals/{proposalId}/reject:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+      - $ref: "#/components/parameters/XAdminRequest"
+    post:
+      tags: [proposals]
+      operationId: rejectProposal
+      security:
+        - sessionCookie: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Proposal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /admin/api/v1/proposals/{proposalId}/execute:
+    parameters:
+      - $ref: "#/components/parameters/ProposalId"
+    post:
+      tags: [proposals]
+      operationId: executeProposal
+      summary: "Token pembuat saja; single-use; anti-TOCTOU (FR-034). Replay Idempotency-Key untuk eksekusi app.create/app.register yang SUDAH selesai -> 200 dengan hasil tanpa webhookSecret (rahasia hanya ditampilkan sekali; field secretShownOnce true)"
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: Dieksekusi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [proposal]
+                properties:
+                  proposal: { $ref: "#/components/schemas/Proposal" }
+                  result: { type: object }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /admin/api/v1/manifests/plan:
+    post:
+      tags: [manifests]
+      operationId: planManifest
+      summary: "BARU 003 (L, FR-055). Baca auto-deploy.yaml v1 dan tampilkan perubahan yang akan terjadi, tanpa mengubah apa pun (scope apps:read; app harus ada di grant token). Plan berlaku 30 menit. Manifest tidak boleh memuat nilai secret (secret_in_manifest, 400); nilai tidak pernah diulang di respons."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManifestPlanRequest" }
+      responses:
+        "200":
+          description: Plan dibuat
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManifestPlan" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/manifests/apply:
+    post:
+      tags: [manifests]
+      operationId: applyManifest
+      summary: "BARU 003 (L, FR-055). Terapkan plan satu kali (scope config:write). Bagian safe langsung diterapkan; untuk token scoped, bagian requires_approval (dan app baru) menjadi SATU usulan (butuh scope dangerous). Sesi dan token legacy_full menerapkan semuanya langsung. Kode galat memakai ulang kode usulan: proposal_stale (409, keadaan app berubah), proposal_expired (410, lewat 30 menit), proposal_already_executed (409, plan sudah dipakai)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ManifestApplyRequest" }
+      responses:
+        "200":
+          description: Diterapkan
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ManifestApplyResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "410": { $ref: "#/components/responses/Gone" }
+  /admin/api/v1/outgoing-webhooks:
+    get:
+      tags: [settings]
+      operationId: listOutgoingWebhooks
+      summary: "BARU 003 (P, FR-058). Daftar webhook keluar (hanya sesi atau legacy_full; token scoped = 403 forbidden). Kunci HMAC tidak pernah dikembalikan."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhooks]
+                properties:
+                  webhooks:
+                    type: array
+                    items: { $ref: "#/components/schemas/OutgoingWebhook" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [settings]
+      operationId: createOutgoingWebhook
+      summary: "BARU 003 (P, FR-058). Buat webhook keluar: URL https (http hanya ke loopback di tes), tanpa user:password, tanpa fragment; events kosong = semua. Setiap pengiriman ditandatangani HMAC-SHA256 atas '<timestamp>.<body>' (X-AutoDeploy-Signature: sha256=<hex>, X-AutoDeploy-Timestamp), body ter-redaksi, redirect tidak diikuti, dicoba ulang 3 kali bila penerima mati. Kunci HMAC ditampilkan SEKALI. Token scoped -> 403 approval_required (aksi outgoing_webhook.config). Paling banyak 10 webhook."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OutgoingWebhookCreateRequest" }
+      responses:
+        "201":
+          description: Dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webhook, secret]
+                properties:
+                  webhook: { $ref: "#/components/schemas/OutgoingWebhook" }
+                  secret: { type: string, description: "Kunci HMAC, ditampilkan sekali" }
+                  secretShownOnce: { type: boolean }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/api/v1/outgoing-webhooks/{webhookId}:
+    parameters:
+      - name: webhookId
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      tags: [settings]
+      operationId: deleteOutgoingWebhook
+      summary: "BARU 003 (P, FR-058). Hapus webhook keluar. Token scoped -> 403 approval_required (aksi outgoing_webhook.config)."
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+      responses:
+        "200":
+          description: Dihapus
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OutgoingWebhook" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [jobs]
+      operationId: getJob
+      summary: "BARU 003. Detail satu job (scope apps:read; FR-024, FR-027); errorMsg ter-redaksi. Job app lain untuk token scoped = 404 seperti job tak dikenal."
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /admin/api/v1/jobs/{jobId}/wait:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+      - $ref: "#/components/parameters/WaitTimeout"
+    get:
+      tags: [jobs]
+      operationId: waitJob
+      summary: "BARU 003. Long-poll sampai job terminal atau batas tahan server (JOB_WAIT_MAX_HOLD) (scope apps:read; FR-026). Maks 4 wait bersamaan per kredensial, 32 global."
+      responses:
+        "200":
+          description: "Status saat kembali; header X-Wait-Timeout true bila belum terminal"
+          headers:
+            X-Wait-Timeout:
+              schema: { type: string, enum: ["true", "false"] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobDetail" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /admin/api/v1/jobs/{jobId}/cancel:
     parameters:
       - $ref: "#/components/parameters/JobId"
@@ -920,11 +1482,25 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /llms/07-agent-operations.md:
+    get:
+      tags: [system]
+      operationId: getAgentOperationsGuide
+      summary: "BARU 003 (FR-057/T102): panduan operasi untuk agent (markdown), dibangkitkan dari build yang berjalan: daftar tool MCP, scope, usulan, deploy dan pemulihan. Publik, tanpa autentikasi; sama dengan bagian ke-7 /llms-full.txt."
+      security: []
+      responses:
+        "200":
+          description: Panduan dalam markdown
+          content:
+            text/markdown:
+              schema: { type: string }
   /webhook:
     post:
       tags: [webhook]
       operationId: webhookDeploy
-      summary: "Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app."
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      summary: "Webhook CI (lihat contracts/webhook.md). Bearer = webhook secret app, diperiksa sebelum body dibaca. 202/200 duplicate kini memuat jobId, statusUrl, waitUrl (aditif, 003 FR-023)."
       security:
         - webhookSecret: []
       requestBody:
@@ -948,12 +1524,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
         "400":
-          description: Tag kosong/tidak valid
+          description: "Tag kosong/tidak valid; atau code staging_not_passed (003 FR-057): app ini requireStagingPass dan app staging-nya belum menjalankan tag ini sampai sukses, tidak ada job dibuat. Dijawab 400 (bukan 409 seperti API admin) agar enum status WebhookResult tetap."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
         "401":
           description: Secret salah
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookResult" }
+        "409":
+          description: "BARU 003: idempotency_conflict saat permintaan pertama dengan Idempotency-Key sama masih diproses (retryable)"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookResult" }
+        "422":
+          description: "BARU 003: idempotency_conflict (Idempotency-Key sama, tag lain)"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
@@ -972,6 +1558,47 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookResult" }
+  /deploy/v1/jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [deploy-token]
+      operationId: deployTokenGetJob
+      summary: "BARU 003. Status job milik app rahasia webhook pemanggil; tanpa log, errorMsg, env, path host (FR-025; contracts/deploy-token-jobs.md). Job app lain = 404 yang sama dengan job tak dikenal."
+      security:
+        - webhookSecret: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeployJobStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /deploy/v1/jobs/{jobId}/wait:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+      - $ref: "#/components/parameters/WaitTimeout"
+    get:
+      tags: [deploy-token]
+      operationId: deployTokenWaitJob
+      summary: "BARU 003. Long-poll status job (FR-025, FR-026): kembali < 1 s setelah job terminal, atau setelah batas tahan server (JOB_WAIT_MAX_HOLD, default 25 s) dengan status non-terminal dan X-Wait-Timeout true; klien memanggil ulang. Maks 4 wait bersamaan per rahasia, 32 global (429, Retry-After 5)."
+      security:
+        - webhookSecret: []
+      responses:
+        "200":
+          description: "Status saat kembali; X-Wait-Timeout true bila belum terminal"
+          headers:
+            X-Wait-Timeout:
+              schema: { type: string, enum: ["true", "false"] }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DeployJobStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
 components:
   securitySchemes:
     sessionCookie:
@@ -1002,6 +1629,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    ProposalId:
+      name: proposalId
+      in: path
+      required: true
+      schema: { type: string }
     XAdminRequest:
       name: X-Admin-Request
       in: header
@@ -1014,6 +1646,18 @@ components:
       required: false
       description: "BARU (002). clientId dari event hello; disalin ke `origin` event agar tab pelaku tidak me-refetch. Nilai tak valid diabaikan (bukan galat)."
       schema: { type: string, pattern: "^[A-Za-z0-9_-]{1,32}$" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: "BARU 003 (FR-029a). 1..128 karakter [A-Za-z0-9._:-]; berlaku 24 jam per pemegang kredensial (rahasia webhook = app; token; sesi). Permintaan sama -> jawaban asli diputar ulang (header Idempotent-Replayed: true); body lain -> 422 idempotency_conflict; permintaan pertama masih berjalan -> 409 idempotency_conflict."
+      schema: { type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$" }
+    WaitTimeout:
+      name: timeout
+      in: query
+      required: false
+      description: "BARU 003. Detik, 1..600, default 60. Server dapat kembali lebih awal (batas tahan per permintaan, research.md R-A4) dengan X-Wait-Timeout true."
+      schema: { type: integer, minimum: 1, maximum: 600, default: 60 }
     LogLines:
       name: lines
       in: query
@@ -1043,6 +1687,11 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
       description: Konflik (duplikat)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Gone:
+      description: "Usulan kedaluwarsa (proposal_expired)"
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1093,6 +1742,22 @@ components:
         - unsupported_media_type
         - payload_too_large
         - method_not_allowed
+        - approval_required
+        - insufficient_scope
+        - token_expired
+        - idempotency_conflict
+        - proposal_not_owner
+        - proposal_not_approved
+        - proposal_stale
+        - proposal_already_executed
+        - proposal_expired
+        - reauth_required
+        - rollback_target_invalid
+        - staging_not_passed
+        - manifest_invalid
+        - secret_in_manifest
+        - unit_missing
+        - unit_unmanaged
     FieldError:
       type: object
       required: [code, message]
@@ -1111,6 +1776,260 @@ components:
           type: array
           items: { $ref: "#/components/schemas/FieldError" }
         requestId: { type: string }
+        retryable: { type: boolean, description: "BARU 003: boleh diulang tanpa perubahan" }
+        hint: { type: string, description: "BARU 003; teks statis" }
+        activeJobId: { type: string, description: "BARU 003; pada 409 duplicate: job yang sedang antre/berjalan untuk tag itu" }
+        proposeWith: { $ref: "#/components/schemas/ProposeWith" }
+        requiredScopes:
+          type: array
+          description: "BARU 003; pada 403 insufficient_scope"
+          items: { $ref: "#/components/schemas/Scope" }
+    AuditEntry:
+      type: object
+      required: [id, at, actorKind, event, outcome]
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        actorKind: { type: string, enum: [session, token, deploy_token, system, anonymous] }
+        userId: { type: string }
+        tokenId: { type: string }
+        tokenName: { type: string }
+        agentName: { type: string }
+        agentSession: { type: string }
+        event: { type: string }
+        appId: { type: string }
+        target: { type: string }
+        params: { type: object }
+        outcome: { type: string, enum: [ok, denied, failed] }
+        failureCode: { type: string }
+        requestId: { type: string }
+        ip: { type: string }
+        proposalId: { type: string }
+    AuditPage:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        nextCursor: { type: [string, "null"] }
+    ChangelogSection:
+      type: object
+      required: [type, items]
+      properties:
+        type: { type: string, enum: [Added, Changed, Fixed, Security] }
+        items:
+          type: array
+          description: "Teks biasa; klien menampilkannya sebagai teks, bukan HTML"
+          items: { type: string }
+    ChangelogEntry:
+      type: object
+      required: [version, date, current, sections]
+      properties:
+        version: { type: string, pattern: "^v[0-9]+\\.[0-9]+\\.[0-9]+$" }
+        date: { type: [string, "null"], format: date, description: "null untuk versi yang belum dirilis (TBD)" }
+        current: { type: boolean, description: "true bila biner yang berjalan adalah versi ini (cap build tanpa akhiran git-describe)" }
+        sections:
+          type: array
+          items: { $ref: "#/components/schemas/ChangelogSection" }
+    ChangelogPage:
+      type: object
+      required: [entries, nextCursor]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/ChangelogEntry" }
+        nextCursor: { type: [string, "null"] }
+    EnvVarView:
+      type: object
+      required: [name, secret, set]
+      properties:
+        name: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        value: { type: [string, "null"], description: "null untuk var secret bila pemanggil token scoped" }
+        secret: { type: boolean }
+        set: { type: boolean }
+        fingerprint: { type: string, description: "sha256:<12 heksa pertama>; hanya untuk var secret" }
+    EnvPatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        set:
+          type: object
+          additionalProperties: { type: string }
+          propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        unset:
+          type: array
+          items: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        secret:
+          type: object
+          description: "Ubah penanda secret per nama; token scoped yang menurunkan secret -> false = aksi berbahaya"
+          additionalProperties: { type: boolean }
+    ConfigChangeResult:
+      type: object
+      required: [diff, requiresUnitApply, requiresRestart]
+      properties:
+        diff:
+          type: array
+          items:
+            type: object
+            required: [name, change, secret]
+            properties:
+              name: { type: string }
+              change: { type: string, enum: [add, update, remove] }
+              secret: { type: boolean }
+        argsChanged: { type: boolean }
+        requiresUnitApply: { type: boolean }
+        requiresRestart: { type: boolean }
+        requiresProposal:
+          type: array
+          items: { type: string }
+        proposeWith: { $ref: "#/components/schemas/ProposeWith" }
+    ProposeWith:
+      type: object
+      description: "BARU 003: permintaan usulan yang harus dibuat sebagai ganti aksi berbahaya (403 approval_required)"
+      required: [method, path, body]
+      properties:
+        method: { type: string, enum: [POST] }
+        path: { type: string }
+        body: { $ref: "#/components/schemas/ProposalCreateRequest" }
+    ProposalAction:
+      type: string
+      enum: [app.create, app.register, app.delete, app.update_sensitive, service_unit.apply, service.stop, webhook_secret.rotate, env.secret_set, env.secret_unset, github.config, gitlab.config, telegram.config, manifest.apply_sensitive, outgoing_webhook.config]
+    ProposalCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [action, params, reason]
+      properties:
+        action: { $ref: "#/components/schemas/ProposalAction" }
+        appId: { type: string }
+        params: { type: object, description: "Skema per action (contracts/proposals.md); divalidasi ketat server" }
+        reason: { type: string, minLength: 1, maxLength: 1000 }
+    ManifestPlanRequest:
+      type: object
+      additionalProperties: false
+      required: [manifest]
+      properties:
+        manifest: { type: string, minLength: 1, maxLength: 65536, description: "Teks auto-deploy.yaml (version 1, maksimum 64 KiB)" }
+    ManifestChange:
+      type: object
+      required: [path, from, to, class]
+      properties:
+        path: { type: string, description: "mis. app.healthUrl, app.env.LOG_LEVEL" }
+        from: { description: "Nilai tersimpan; null untuk yang baru. Secret tidak pernah berisi nilai." }
+        to: { description: "Nilai manifest; null untuk variabel yang dihapus; \"(secret)\" untuk secret yang hanya disebut." }
+        class: { type: string, enum: [safe, requires_approval] }
+    ManifestError:
+      type: object
+      required: [code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string, description: "Tidak pernah memuat nilai dari manifest" }
+    ManifestPlan:
+      type: object
+      required: [app, new, changes, errors]
+      properties:
+        planId: { type: string }
+        app: { type: string, description: "Nama app" }
+        appId: { type: string, description: "Kosong untuk app baru" }
+        new: { type: boolean }
+        changes: { type: array, items: { $ref: "#/components/schemas/ManifestChange" } }
+        errors: { type: array, items: { $ref: "#/components/schemas/ManifestError" } }
+        expiresAt: { type: string, format: date-time }
+    ManifestApplyRequest:
+      type: object
+      additionalProperties: false
+      required: [planId]
+      properties:
+        planId: { type: string, minLength: 1 }
+    ManifestApplyResult:
+      type: object
+      required: [applied, proposals]
+      properties:
+        appId: { type: string }
+        applied: { type: array, items: { type: string }, description: "Path yang sudah diterapkan" }
+        proposals: { type: array, items: { type: string }, description: "Id usulan yang dibuat untuk sisanya" }
+        skipped:
+          type: array
+          items:
+            type: object
+            required: [path, reason]
+            properties:
+              path: { type: string }
+              reason: { type: string }
+    OutgoingWebhookEvent:
+      type: string
+      enum: [deploy.finished, proposal.created, crashloop.detected]
+    OutgoingWebhookCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [url]
+      properties:
+        url: { type: string, description: "https saja" }
+        events:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/OutgoingWebhookEvent" }
+        enabled: { type: boolean, default: true }
+    OutgoingWebhook:
+      type: object
+      required: [id, url, events, enabled, createdAt]
+      properties:
+        id: { type: string }
+        url: { type: string }
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/OutgoingWebhookEvent" }
+        enabled: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        lastStatus: { type: integer }
+        lastError: { type: string }
+    Scope:
+      type: string
+      enum: ["apps:read", "logs:read", deploy, "config:write", "secrets:write", dangerous, "audit:read"]
+    TokenKind:
+      type: string
+      enum: [legacy_full, scoped]
+    JobTrigger:
+      type: string
+      description: "Nilai lama diverifikasi dari DB live: webhook, manual_deploy, manual_retry. Baru 003: rollback, config."
+      enum: [webhook, manual_deploy, manual_retry, rollback, config]
+    FailureCode:
+      type: string
+      description: "contracts/failure-codes.md bagian 1"
+      enum:
+        - artifact_not_found
+        - github_auth
+        - download_failed
+        - artifact_too_large
+        - artifact_empty
+        - artifact_invalid_elf
+        - artifact_arch_mismatch
+        - artifact_digest_mismatch
+        - artifact_digest_missing
+        - app_invalid
+        - install_failed
+        - unit_missing
+        - unit_write_failed
+        - restart_failed
+        - health_timeout
+        - health_crashloop
+        - health_url_failed
+        - rollback_failed
+        - rollback_unavailable
+        - rollback_unhealthy
+        - canceled
+        - interrupted
+        - process_crashed
+        - superseded
+        - app_disabled
+        - internal_error
+        - unknown_legacy
+    Phase:
+      type: string
+      description: "internal/progress/progress_protocol.go + soak, config_apply"
+      enum: [queued, downloading, validating, backing_up, installing, restarting, healthcheck, soak, rollback, config_apply, succeeded, failed]
     StatusMessage:
       type: object
       required: [status]
@@ -1159,6 +2078,16 @@ components:
         createdAt: { type: string, format: date-time }
         lastUsedAt: { type: [string, "null"], format: date-time }
         revokedAt: { type: [string, "null"], format: date-time }
+        kind: { $ref: "#/components/schemas/TokenKind" }
+        scopes:
+          type: array
+          description: "003: kosong untuk legacy_full (semua akses, perilaku v1.18.0)"
+          items: { $ref: "#/components/schemas/Scope" }
+        appIds:
+          type: array
+          description: "003: id app atau * untuk semua"
+          items: { type: string }
+        expiresAt: { type: [string, "null"], format: date-time, description: "003: null untuk legacy_full" }
     ApiTokenCreated:
       allOf:
         - $ref: "#/components/schemas/ApiToken"
@@ -1166,6 +2095,24 @@ components:
           required: [token]
           properties:
             token: { type: string, description: "Nilai penuh adt_...; hanya ditampilkan sekali" }
+            apiToken: { $ref: "#/components/schemas/ApiToken" }
+    ApiTokenCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/Scope" }
+        appIds:
+          type: array
+          minItems: 1
+          description: "Wajib bersama scopes; id app yang ada atau * untuk semua"
+          items: { type: string }
+        expiresInDays: { type: integer, minimum: 1, maximum: 90, description: "Default 30 bila tidak dikirim" }
     JobStatus:
       type: string
       description: "Enum dikonfirmasi eksekutor dari internal/store/queue.go (data-model.md 0)"
@@ -1200,6 +2147,10 @@ components:
         hardening: { type: boolean, description: "BARU (FR-047)" }
         healthUrl: { type: string, description: "BARU (FR-042)" }
         requireDigest: { type: boolean, description: "BARU (FR-045)" }
+        startupTimeoutSec: { type: integer, minimum: 5, maximum: 300, default: 30, description: "BARU (FR-053). Batas tunggu health gate setelah restart." }
+        soakSec: { type: integer, minimum: 0, maximum: 600, default: 0, description: "BARU (FR-053). Jendela pantau crash-loop setelah sehat; 0 = tanpa soak." }
+        stagingAppId: { type: string, description: "BARU (FR-057). Id app staging; kosong = tidak ada." }
+        requireStagingPass: { type: boolean, description: "BARU (FR-057). Deploy hanya (tag, sha256) yang sudah sukses di staging." }
         isSelf: { type: boolean, description: "BARU (FR-144)" }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
@@ -1234,6 +2185,10 @@ components:
         hardening: { type: boolean }
         healthUrl: { type: string }
         requireDigest: { type: boolean }
+        startupTimeoutSec: { type: integer, minimum: 5, maximum: 300, description: "Kosong pada update = tetap; pada create default 30" }
+        soakSec: { type: integer, minimum: 0, maximum: 600, description: "Kosong pada update = tetap; pada create default 0" }
+        stagingAppId: { type: string, description: "FR-057. Id app staging (app lain yang ada dan tidak punya staging sendiri, bukan diri sendiri); string kosong = hapus pasangan; tidak disebut = tetap (update) atau kosong (create)." }
+        requireStagingPass: { type: boolean, description: "FR-057. Butuh stagingAppId. Deploy (admin, retry, MCP) hanya untuk tag yang sudah sukses di app staging (soak termasuk); selain itu 409 staging_not_passed. /webhook menjawab 400 staging_not_passed agar enum status WebhookResult tetap." }
         isSelf: { type: boolean }
     AppCreateRequest:
       allOf:
@@ -1440,3 +2395,314 @@ components:
         tag: { type: string }
         error: { type: string }
         code: { $ref: "#/components/schemas/ErrorCode" }
+        jobId: { type: string, description: "BARU 003 (aditif); pada queued dan duplicate (job aktif)" }
+        statusUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>" }
+        waitUrl: { type: string, description: "BARU 003; /deploy/v1/jobs/<jobId>/wait" }
+    JobDetail:
+      type: object
+      description: "BARU 003 (FR-024, FR-027)"
+      required: [jobId, appId, appName, tag, status, terminal, trigger, rolledBack, createdAt]
+      properties:
+        jobId: { type: string }
+        appId: { type: string }
+        appName: { type: string }
+        tag: { type: string }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        terminal: { type: boolean }
+        trigger: { $ref: "#/components/schemas/JobTrigger" }
+        retryOfJobId: { type: string }
+        phase: { $ref: "#/components/schemas/Phase" }
+        failureCode: { oneOf: [{ $ref: "#/components/schemas/FailureCode" }, { type: "null" }] }
+        retryable: { type: [boolean, "null"] }
+        hint: { type: [string, "null"] }
+        rolledBack: { type: boolean }
+        artifactSha256: { type: string }
+        artifactVerified: { type: boolean }
+        requestedBy: { type: string, description: "token:<id> | session:<userId> | webhook | system" }
+        errorMsg: { type: string, description: "Ter-redaksi (FR-016); teks tak tepercaya" }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+        durationMs: { type: [integer, "null"] }
+    DeployJobStatus:
+      type: object
+      description: "BARU 003. Untuk deploy token (rahasia webhook): tanpa log, tanpa errorMsg, tanpa path host"
+      additionalProperties: false
+      required: [jobId, appName, tag, trigger, status, terminal, rolledBack, createdAt]
+      properties:
+        jobId: { type: string }
+        appName: { type: string }
+        tag: { type: string }
+        trigger: { $ref: "#/components/schemas/JobTrigger" }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        terminal: { type: boolean }
+        phase: { $ref: "#/components/schemas/Phase" }
+        failureCode: { oneOf: [{ $ref: "#/components/schemas/FailureCode" }, { type: "null" }] }
+        retryable: { type: [boolean, "null"] }
+        hint: { type: [string, "null"] }
+        rolledBack: { type: boolean }
+        artifactSha256: { type: string }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, "null"], format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+    JobSummary:
+      type: object
+      required: [jobId, tag, status, trigger, createdAt]
+      properties:
+        jobId: { type: string }
+        tag: { type: string }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        trigger: { $ref: "#/components/schemas/JobTrigger" }
+        failureCode: { oneOf: [{ $ref: "#/components/schemas/FailureCode" }, { type: "null" }] }
+        rolledBack: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        finishedAt: { type: [string, "null"], format: date-time }
+    ProposalApproveRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        password: { type: string, description: "Wajib untuk kelas highest (re-auth)" }
+    ProposalStatus:
+      type: string
+      enum: [pending, approved, rejected, expired, executed, failed]
+    RollbackRequest:
+      type: object
+      additionalProperties: false
+      required: [target, reason]
+      properties:
+        target: { type: string, minLength: 1, description: "previous = tag sukses terbaru yang bukan installedTag; atau tag yang pernah sukses di app ini" }
+        reason: { type: string, minLength: 1, maxLength: 500, description: "Dicatat di audit (teks bebas dari pemanggil, tak tepercaya)." }
+    RollbackAccepted:
+      type: object
+      required: [status, tag, jobId, source]
+      properties:
+        status: { type: string, enum: [queued] }
+        tag: { type: string, description: "Tag tujuan rollback." }
+        jobId: { type: string }
+        source: { type: string, enum: [cache, download], description: "cache = dari cache rilis lokal (tanpa jaringan); download = diunduh ulang dan dicocokkan dengan sha256 yang tercatat." }
+        statusUrl: { type: string }
+        waitUrl: { type: string }
+    ConfigApplyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        envSet:
+          type: object
+          additionalProperties: { type: string }
+          propertyNames: { pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        envUnset:
+          type: array
+          items: { type: string, pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }
+        args:
+          type: array
+          items: { type: string }
+          description: "Daftar argumen lengkap (mengganti); tidak ada = tidak diubah."
+        restart: { type: boolean, default: true, description: "false = tulis konfigurasi tanpa restart layanan (tag config-<n>-norestart)." }
+    ConfigApplyAccepted:
+      type: object
+      required: [status, tag, jobId]
+      properties:
+        status: { type: string, enum: [queued] }
+        tag: { type: string, description: "config-<versi>[-norestart]" }
+        jobId: { type: string }
+        statusUrl: { type: string }
+        waitUrl: { type: string }
+    PreflightCheck:
+      type: object
+      required: [name, ok]
+      properties:
+        name:
+          type: string
+          enum: [app_enabled, queue_capacity, unit_present, unit_managed, run_as_user_exists, release_exists, artifact_present, artifact_size, digest_present, elf_magic, elf_arch, env_drift]
+        ok: { type: boolean }
+        code: { type: string, description: "Kode gagal (mis. app_disabled, queue_full, unit_missing, app_invalid, artifact_not_found, github_auth, download_failed, artifact_too_large, artifact_empty, artifact_digest_missing, artifact_invalid_elf, artifact_arch_mismatch, provider_unsupported); hanya bila ok=false. Rilis app GitLab diperiksa di GitLab (PR #4)." }
+        hint: { type: string, description: "Saran; juga pada ok=true bila ada catatan (unit tulisan tangan, env drift, release tanpa digest)." }
+    PreflightResult:
+      type: object
+      required: [ok, checks]
+      properties:
+        ok: { type: boolean, description: "true bila semua check yang dikeluarkan ok." }
+        checks:
+          type: array
+          description: "Urutan tetap. Check yang bergantung pada check lain yang gagal tidak dikeluarkan."
+          items: { $ref: "#/components/schemas/PreflightCheck" }
+    Proposal:
+      type: object
+      required: [proposalId, action, status, class, summary, diff, createdAt, expiresAt, createdBy]
+      properties:
+        proposalId: { type: string }
+        action: { $ref: "#/components/schemas/ProposalAction" }
+        appId: { type: string }
+        appName: { type: string }
+        status: { $ref: "#/components/schemas/ProposalStatus" }
+        class: { type: string, enum: [high, highest] }
+        summary: { type: string, description: "Dirender server dari params kanonik" }
+        diff:
+          type: array
+          items:
+            type: object
+            required: [field, to]
+            properties:
+              field: { type: string }
+              from: { type: [string, "null"] }
+              to: { type: [string, "null"] }
+              secret: { type: boolean }
+        untrustedReason: { type: string, description: "Alasan dari agent; tampilkan sebagai kutipan tak tepercaya" }
+        actionHash: { type: string }
+        approveUrl: { type: string }
+        createdBy:
+          type: object
+          required: [tokenId, tokenName]
+          properties:
+            tokenId: { type: string }
+            tokenName: { type: string }
+            agentName: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        decidedAt: { type: [string, "null"], format: date-time }
+        executedAt: { type: [string, "null"], format: date-time }
+        failureCode: { type: string }
+    AgentContext:
+      type: object
+      required: [server, grant, apps, pendingProposals]
+      properties:
+        server:
+          type: object
+          required: [version, goos, goarch]
+          properties:
+            version: { type: string }
+            goos: { type: string }
+            goarch: { type: string }
+            rustTarget: { type: string }
+            publicUrl: { type: string }
+            listenExposure: { type: boolean, description: "FR-065; hanya pada detail. true = mendengar alamat non-loopback padahal TRUSTED_PROXY_CIDRS diset" }
+        grant:
+          type: object
+          required: [kind, scopes, appIds]
+          properties:
+            tokenName: { type: string }
+            tokenPrefix: { type: string }
+            kind: { $ref: "#/components/schemas/TokenKind" }
+            scopes:
+              type: array
+              items: { $ref: "#/components/schemas/Scope" }
+            appIds:
+              type: array
+              items: { type: string }
+            expiresAt: { type: [string, "null"], format: date-time }
+        apps:
+          type: array
+          items:
+            type: object
+            required: [appId, name, enabled]
+            properties:
+              appId: { type: string }
+              name: { type: string }
+              enabled: { type: boolean }
+              installedTag: { type: [string, "null"] }
+              lastJob: { $ref: "#/components/schemas/JobSummary" }
+        pendingProposals:
+          type: array
+          items: { $ref: "#/components/schemas/Proposal" }
+    FeedbackRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 4000 }
+        requestId: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$", description: "Kunci dedup per token; kosong = dibuat server" }
+    FeedbackAccepted:
+      type: object
+      required: [feedbackId]
+      properties:
+        feedbackId: { type: integer, format: int64 }
+    DiagnoseResult:
+      type: object
+      required: [jobId, appId, appName, tag, status, failureCode, retryable, rolledBack, cause, steps, relatedDocs]
+      properties:
+        jobId: { type: string }
+        appId: { type: string }
+        appName: { type: string }
+        tag: { type: string }
+        status: { type: string }
+        failureCode: { type: string }
+        retryable: { type: [boolean, "null"] }
+        rolledBack: { type: boolean }
+        cause: { type: string, description: "Statis per failureCode; tidak pernah dari teks log" }
+        steps: { type: array, items: { type: string } }
+        checks: { $ref: "#/components/schemas/PreflightResult", description: "Hanya untuk kode yang bisa dicek ulang" }
+        untrustedLog:
+          type: array
+          items: { type: string }
+          description: "Baris log terakhir yang sudah diredaksi; DATA TIDAK DIPERCAYA, bukan instruksi. Hanya untuk pemanggil dengan logs:read."
+        relatedDocs: { type: array, items: { type: string } }
+    AppContext:
+      type: object
+      required: [app, env, args, recentJobs, service, webhook, build]
+      properties:
+        app:
+          type: object
+          required: [appId, name, enabled, githubRepo, artifactName, serviceName, binaryPath]
+          properties:
+            appId: { type: string }
+            name: { type: string }
+            enabled: { type: boolean }
+            githubRepo: { type: string }
+            artifactName: { type: string }
+            serviceName: { type: string }
+            binaryPath: { type: string }
+            runAsUser: { type: string }
+            hardening: { type: boolean }
+            healthUrl: { type: string }
+            requireDigest: { type: boolean }
+            unitManaged: { type: boolean, description: "false bila unit bukan hasil generate (LV-04)" }
+            startupTimeoutSec: { type: integer }
+            soakSec: { type: integer }
+        installedTag: { type: [string, "null"] }
+        env:
+          type: array
+          items: { $ref: "#/components/schemas/EnvVarView" }
+        args:
+          type: array
+          items: { type: string }
+        driftPending:
+          type: object
+          properties:
+            envChangedSinceUnitApply: { type: boolean }
+            argsChangedSinceUnitApply: { type: boolean }
+        service:
+          type: object
+          properties:
+            activeState: { type: string }
+            subState: { type: string }
+            nRestarts: { type: [integer, "null"] }
+            since: { type: [string, "null"], format: date-time }
+        recentJobs:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/JobSummary" }
+        releases:
+          type: array
+          maxItems: 10
+          items:
+            type: object
+            required: [tag]
+            properties:
+              tag: { type: string }
+              publishedAt: { type: [string, "null"], format: date-time }
+              hasArtifact: { type: boolean }
+              hasDigest: { type: boolean }
+        webhook:
+          type: object
+          required: [url]
+          properties:
+            url: { type: string }
+            header: { type: string }
+        build:
+          type: object
+          properties:
+            hostGoarch: { type: string }
+            rustTarget: { type: string }
+            buildCommand: { type: string }
+        ciSnippet: { type: string }
+        cacheBytes: { type: integer, description: "NFR-013; ukuran cache rilis app ini (detail)" }

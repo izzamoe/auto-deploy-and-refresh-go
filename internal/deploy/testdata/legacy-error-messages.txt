@@ -1,0 +1,52 @@
+# 003 SC-008 (contracts/failure-codes.md §4, research.md §4 item 2.1): synthetic error
+# messages of the 37 historical failed jobs, one per line: "<expected code><TAB><message>".
+# Shapes follow the real messages; repos, tags, paths and hosts are made up, and no line
+# carries a token, a credential or a URL with a token.
+#
+# HTTP 302 (redirect not followed by the server version of that day): 15
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+download_failed	download failed: HTTP 302
+# network: DNS "server misbehaving": 3
+download_failed	resolve artifact download: github: release request for owner/app@v1.5.1 failed: Get "https://api.github.com/repos/owner/app/releases/tags/v1.5.1": dial tcp: lookup api.github.com on 127.0.0.53:53: server misbehaving
+download_failed	download failed: Get "https://github.com/owner/app/releases/download/v1.3.1/app": dial tcp: lookup github.com on 127.0.0.53:53: server misbehaving
+download_failed	download failed: Get "https://github.com/owner/bot/releases/download/v1.9.0/bot": dial tcp: lookup github.com on 127.0.0.53:53: server misbehaving
+# network: timeout / reset / EOF while downloading (two say "write tmp file" but are network): 4
+download_failed	write tmp file: read tcp 10.0.0.2:41234->140.82.0.1:443: read: connection reset by peer
+download_failed	write tmp file: context deadline exceeded
+download_failed	download incomplete: wrote 1048576 bytes, expected 9437184: unexpected EOF
+download_failed	resolve artifact download: github: release request for owner/bot@v1.10.0 failed: Get "https://api.github.com/repos/owner/bot/releases/tags/v1.10.0": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)
+# GitHub token rejected (401): 4
+github_auth	resolve artifact download: github: release request for owner/bot@v1.12.1 returned status 401
+github_auth	resolve artifact download: github: release request for owner/bot@v1.13.0 returned status 401
+github_auth	resolve artifact download: github: release request for owner/bot@v1.14.0 returned status 401
+github_auth	resolve artifact download: github: release request for owner/bot@v1.14.0 returned status 401
+# 404: tag typo: 2
+artifact_not_found	resolve artifact download: github: release request for owner/bot@v.1.0.0 returned status 404
+artifact_not_found	resolve artifact download: github: release request for owner/bot@v.1.0.0 returned status 404
+# asset not found (publish race): 1
+artifact_not_found	resolve artifact download: github: asset "bot" not found in release v1.1.0 of owner/bot
+# setup: directory missing: 2
+install_failed	create tmp file: open /srv/bot/bot.tmp: no such file or directory
+install_failed	create tmp file: open /srv/bot/bot.tmp: no such file or directory
+# setup: unit missing: 2
+unit_missing	restart service: exit status 5: Failed to restart bot.service: Unit bot.service not found.; rollback restart failed: exit status 5: Failed to restart bot.service: Unit bot.service not found.
+unit_missing	restart service: exit status 5: Failed to restart tool.service: Unit tool.service not found.; rollback unavailable: no previous binary backup
+# restart failed, rolled back: 3
+restart_failed	service failed to restart after deploy, rolled back
+restart_failed	service failed to restart after deploy, rolled back
+restart_failed	service failed to restart after deploy, rolled back
+# port taken on a first deploy (no .bak): 1
+rollback_unavailable	service failed the health check after deploy: service was not stably active within 30s (last state "failed"): listen tcp :8080: bind: address already in use; rollback unavailable: no previous binary backup

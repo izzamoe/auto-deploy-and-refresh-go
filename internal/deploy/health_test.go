@@ -174,8 +174,11 @@ func TestHealth_HealthURLNeverReadyRollsBack(t *testing.T) {
 		t.Fatalf("err = %v, want a health URL failure", err)
 	}
 	assertFileBytes(t, a.BinaryPath, original)
-	if h.slept > healthMaxWait+healthInterval {
-		t.Errorf("waited %v, want about %v", h.slept, healthMaxWait)
+	// 003 FR-046: after the rollback the restored binary is watched too, so the total adds the
+	// rollback watch window. The 30 s bound for the NEW binary is pinned by
+	// TestRollbackHealth_NewDeployStillFailsAt30Seconds.
+	if h.slept > healthMaxWait+healthInterval+rollbackWatchMaxWait {
+		t.Errorf("waited %v, want about %v plus the rollback watch (at most %v)", h.slept, healthMaxWait, rollbackWatchMaxWait)
 	}
 }
 
@@ -190,8 +193,11 @@ func TestHealth_NeverActiveGivesUpAfter30Seconds(t *testing.T) {
 	if err == nil {
 		t.Fatal("a service stuck in activating must fail the deploy")
 	}
-	if h.slept != healthMaxWait {
-		t.Errorf("virtual wait = %v, want exactly %v", h.slept, healthMaxWait)
+	// 003 FR-046: the new binary gets exactly healthMaxWait (pinned at the rollback restart by
+	// TestRollbackHealth_NewDeployStillFailsAt30Seconds); the restored binary, also stuck in
+	// "activating" here, is watched for rollbackWatchMaxWait more.
+	if want := healthMaxWait + rollbackWatchMaxWait; h.slept != want {
+		t.Errorf("virtual wait = %v, want exactly %v", h.slept, want)
 	}
 }
 

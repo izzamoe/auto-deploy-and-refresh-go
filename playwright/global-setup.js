@@ -146,7 +146,11 @@ module.exports = async () => {
   const baseURL = `http://127.0.0.1:${port}`;
 
   await new Promise((resolve, reject) => {
-    const build = spawn('go', ['build', '-o', binPath, './cmd/server'], {
+    // Stamped like a release build (git describe: a tag, commits after it, a hash) so the
+    // Change logs spec can see its notes mark that release as installed (addendum 003-C, T134).
+    // v1.18.0 is a real, dated release of docs/changelog.md.
+    const stamp = '-X github.com/izzamoe/auto-deploy/internal/llmstxt.Version=v1.18.0-3-gabc1234';
+    const build = spawn('go', ['build', '-ldflags', stamp, '-o', binPath, './cmd/server'], {
       cwd: rootDir,
       stdio: 'inherit'
     });

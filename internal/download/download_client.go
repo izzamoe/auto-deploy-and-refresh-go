@@ -161,7 +161,7 @@ func DownloadWithRetryContext(ctx context.Context, c *http.Client, url string, h
 
 		if isRetriableStatus(httpResp.StatusCode) {
 			drainAndClose(httpResp.Body)
-			lastErr = fmt.Errorf("HTTP %d", httpResp.StatusCode)
+			lastErr = &StatusError{Code: httpResp.StatusCode}
 			if attempt < maxAttempts-1 {
 				sleepFn(backoffs[attempt])
 			}
@@ -173,11 +173,21 @@ func DownloadWithRetryContext(ctx context.Context, c *http.Client, url string, h
 		}
 
 		drainAndClose(httpResp.Body)
-		return nil, fmt.Errorf("HTTP %d", httpResp.StatusCode)
+		return nil, &StatusError{Code: httpResp.StatusCode}
 	}
 
 	return nil, fmt.Errorf("download failed after %d attempts: %w", maxAttempts, lastErr)
 }
+
+// StatusError is a non-200 answer of the download (003 FR-029: the deploy classifies 404
+// as a missing asset and 401/403 as a GitHub auth failure by type, not by text). Its text
+// is the v1 "HTTP <code>".
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("HTTP %d", e.Code) }
+
+// HTTPStatus is the status code of the answer.
+func (e *StatusError) HTTPStatus() int { return e.Code }
 
 // getOnce performs one GET (following redirects) whose context is cancelled if
 // the transfer makes no progress for readIdleTimeout. Intermediate redirect

@@ -22,8 +22,10 @@ import (
 	"github.com/getkin/kin-openapi/routers/legacy"
 	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/cancel"
+	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/github"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
 	"github.com/izzamoe/auto-deploy/internal/telegram"
@@ -190,7 +192,29 @@ func newContractEnv(t *testing.T, cov *contractCoverage) *contractEnv {
 	lister := &contractReleaseLister{}
 	RegisterReleasesRoutesHertz(h, NewReleasesHandler(apps, lister, nil), mw)
 	RegisterSystemRoutesHertz(h, NewSystemLogsHandler("auto-deploy.service"), mw)
-	RegisterAdminAPIRoutesHertz(h, NewAdminAPIHandler(apps, queue, progress.NewProgressTracker(), cancel.NewCancelService(queue)), mw)
+	// 003 T055 (getJob, waitJob): a short server hold so a wait on a pending job answers fast.
+	waiter := ops.NewJobWaiter(queue, ops.WaitOptions{MaxHold: 200 * time.Millisecond, PerCredential: 4, Global: 32})
+	t.Cleanup(queue.AddJobObserver(waiter))
+	RegisterJobRoutesHertz(h, NewJobsHandler(apps, queue, waiter), mw)
+	adminAPI := NewAdminAPIHandler(apps, queue, progress.NewProgressTracker(), cancel.NewCancelService(queue))
+	adminAPI.SetRollback(ops.NewRollback(ops.RollbackConfig{Apps: apps, Queue: queue})) // 003 T081: rollbackApp
+	cfgFlags, err := store.NewEnvFlagsStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgVersions, err := store.NewConfigVersionStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgEnv := ops.NewEnv(apps, envStore)
+	cfgEnv.SetFlags(cfgFlags)
+	adminAPI.SetConfigApply(ops.NewConfigApply(ops.ConfigApplyConfig{ // 003 T083: applyAppConfig
+		Apps: apps, Env: cfgEnv, EnvStore: envStore, Flags: cfgFlags, Args: argsStore, Versions: cfgVersions, Queue: queue,
+		Inspect: func(store.App) deploy.UnitInspection { return deploy.UnitInspection{} },
+	}))
+	adminAPI.SetDiagnose(ops.NewDiagnose(ops.DiagnoseConfig{Apps: apps, Jobs: queue})) // 003 T090: diagnoseApp
+	adminAPI.SetFeedback(store.NewFeedbackStore(db))                                   // 003 T090: submitFeedback
+	RegisterAdminAPIRoutesHertz(h, adminAPI, mw)
 
 	return &contractEnv{
 		t: t, doc: doc, router: router, h: h, mgr: mgr, apps: apps, queue: queue,

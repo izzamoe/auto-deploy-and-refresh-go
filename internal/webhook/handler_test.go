@@ -93,14 +93,28 @@ func realAdmitter(t *testing.T, maxPending int) (*admission.AdmissionService, *s
 func TestWebhook_SuccessShapesAreUnchanged(t *testing.T) {
 	adm, _, _, auth := realAdmitter(t, 10)
 
-	c := serve(t, adm, auth, `{"tag":"v1.2.3"}`)
-	if c.Response.StatusCode() != http.StatusAccepted || string(c.Response.Body()) != `{"status":"queued","tag":"v1.2.3"}` {
-		t.Fatalf("queued: %d %s", c.Response.StatusCode(), c.Response.Body())
+	// 003 (HANDOFF §5, research R-B5): every v1 field keeps its value and type; the job
+	// handle (jobId, statusUrl, waitUrl) is added.
+	check := func(c *app.RequestContext, status int, wantStatus string) {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(c.Response.Body(), &m); err != nil || c.Response.StatusCode() != status {
+			t.Fatalf("%s: %d %s", wantStatus, c.Response.StatusCode(), c.Response.Body())
+		}
+		if m["status"] != wantStatus || m["tag"] != "v1.2.3" {
+			t.Fatalf("%s: v1 fields changed: %s", wantStatus, c.Response.Body())
+		}
+		for _, k := range []string{"jobId", "statusUrl", "waitUrl"} {
+			if s, ok := m[k].(string); !ok || s == "" {
+				t.Fatalf("%s: %s missing: %s", wantStatus, k, c.Response.Body())
+			}
+		}
+		if len(m) != 5 {
+			t.Fatalf("%s: unexpected fields: %s", wantStatus, c.Response.Body())
+		}
 	}
-	c = serve(t, adm, auth, `{"tag":"v1.2.3"}`)
-	if c.Response.StatusCode() != http.StatusOK || string(c.Response.Body()) != `{"status":"duplicate","tag":"v1.2.3"}` {
-		t.Fatalf("duplicate: %d %s", c.Response.StatusCode(), c.Response.Body())
-	}
+	check(serve(t, adm, auth, `{"tag":"v1.2.3"}`), http.StatusAccepted, "queued")
+	check(serve(t, adm, auth, `{"tag":"v1.2.3"}`), http.StatusOK, "duplicate")
 }
 
 func TestWebhook_ErrorsCarryCodeAndKeepTheirStatus(t *testing.T) {

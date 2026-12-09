@@ -100,8 +100,8 @@ func TestRenderServiceUnitIncludesEnvVars(t *testing.T) {
 		"WorkingDirectory=/opt/bot\n" +
 		"Restart=on-failure\n" +
 		"RestartSec=5\n" +
-		"Environment=BOT_TOKEN=\"123:abc\"\n" +
-		"Environment=LOG_LEVEL=\"info\"\n\n" +
+		// 003 FR-014 (HANDOFF §5): values are in the env file, the unit points to it.
+		"EnvironmentFile=/etc/auto-deploy/env/bot.env\n\n" +
 		"[Install]\n" +
 		"WantedBy=multi-user.target\n"
 

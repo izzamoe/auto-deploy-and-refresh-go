@@ -1,0 +1,14 @@
+version: 1
+app:
+  name: queue-worker
+  serviceName: queue-worker.service
+  binaryPath: /opt/queue-worker/queue-worker
+  githubRepo: acme/queue-worker
+  artifactName: queue-worker-linux
+  runAsUser: svc-queue
+  hardening: true
+  healthUrl: http://127.0.0.1:9100/healthz
+  args: ["--queue=default"]
+  env:
+    - name: LOG_LEVEL
+      value: info

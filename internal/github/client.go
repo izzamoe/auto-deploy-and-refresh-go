@@ -40,6 +40,24 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("github: %s returned status %d", e.Op, e.StatusCode)
 }
 
+// HTTPStatus is the status code GitHub answered (003 FR-029: the deploy classifies it).
+func (e *StatusError) HTTPStatus() int { return e.StatusCode }
+
+// assetNotFoundError is a release without the named asset; for the deploy it is a 404
+// (artifact_not_found). The text is the v1 one.
+type assetNotFoundError struct{ asset, tag, owner, repo string }
+
+func (e *assetNotFoundError) Error() string {
+	return fmt.Sprintf("github: asset %q not found in release %s of %s/%s", e.asset, e.tag, e.owner, e.repo)
+}
+
+// HTTPStatus reports a missing asset as 404.
+func (e *assetNotFoundError) HTTPStatus() int { return http.StatusNotFound }
+
+// AssetMissing tells the deploy that the release exists and only the asset is missing
+// (it may still be uploading, 003 FR-067).
+func (e *assetNotFoundError) AssetMissing() bool { return true }
+
 // Release is a reduced view of a GitHub release: only the fields callers need.
 type Release struct {
 	TagName string
@@ -137,6 +155,8 @@ type releaseAssetJSON struct {
 	URL string `json:"url"`
 	// Digest is the asset's published checksum ("sha256:<hex>"); absent on older assets.
 	Digest string `json:"digest"`
+	// Size is the asset's length in bytes.
+	Size int64 `json:"size"`
 }
 
 type releaseJSON struct {
@@ -310,7 +330,7 @@ func (c *Client) assetAPIURL(ctx context.Context, owner, repo, tag, assetName, t
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github: release request for %s/%s@%s returned status %d", owner, repo, tag, resp.StatusCode)
+		return "", &StatusError{StatusCode: resp.StatusCode, Op: fmt.Sprintf("release request for %s/%s@%s", owner, repo, tag)}
 	}
 
 	var rel releaseJSON
@@ -326,7 +346,7 @@ func (c *Client) assetAPIURL(ctx context.Context, owner, repo, tag, assetName, t
 			return a.URL, nil
 		}
 	}
-	return "", fmt.Errorf("github: asset %q not found in release %s of %s/%s", assetName, tag, owner, repo)
+	return "", &assetNotFoundError{asset: assetName, tag: tag, owner: owner, repo: repo}
 }
 
 // ArtifactDigest returns the "sha256:<hex>" digest GitHub publishes for the named
@@ -354,7 +374,7 @@ func (c *Client) ArtifactDigest(ctx context.Context, repo, tag, artifact string)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("github: release request for %s/%s@%s returned status %d", owner, name, tag, resp.StatusCode)
+		return "", &StatusError{StatusCode: resp.StatusCode, Op: fmt.Sprintf("release request for %s/%s@%s", owner, name, tag)}
 	}
 	var rel releaseJSON
 	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
@@ -365,5 +385,66 @@ func (c *Client) ArtifactDigest(ctx context.Context, repo, tag, artifact string)
 			return a.Digest, nil
 		}
 	}
-	return "", fmt.Errorf("github: asset %q not found in release %s of %s/%s", artifact, tag, owner, name)
+	return "", &assetNotFoundError{asset: artifact, tag: tag, owner: owner, repo: name}
+}
+
+// AssetInfo is what one release lookup says about an asset (003 I, NC-29): enough for the
+// preflight to check the size and the digest and to read the first bytes of the file.
+type AssetInfo struct {
+	Size   int64
+	Digest string // "sha256:<hex>", "" when the release publishes none
+	// DownloadURL and Headers are what a download of the asset needs: with a token the asset's
+	// API URL and the octet-stream headers, without one the public download URL.
+	DownloadURL string
+	Headers     map[string]string
+}
+
+// ReleaseAsset looks up the release of tag ONCE and describes its asset named artifact. The
+// errors are the ones of ArtifactDigest: a *StatusError for a refused or failed lookup (404 =
+// no such release) and an error with AssetMissing() true when only the asset is absent.
+func (c *Client) ReleaseAsset(ctx context.Context, repo, tag, artifact string) (*AssetInfo, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok {
+		return nil, fmt.Errorf("github: invalid repo %q (want owner/name)", repo)
+	}
+	token := c.currentToken()
+	url := fmt.Sprintf("%s/repos/%s/%s/releases/tags/%s", apiBaseURL, owner, name, tag)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("github: build release request: %w", err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("github: release request for %s/%s@%s failed: %w", owner, name, tag, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &StatusError{StatusCode: resp.StatusCode, Op: fmt.Sprintf("release request for %s/%s@%s", owner, name, tag)}
+	}
+	var rel releaseJSON
+	if err := json.NewDecoder(resp.Body).Decode(&rel); err != nil {
+		return nil, fmt.Errorf("github: decode release response for %s/%s@%s: %w", owner, name, tag, err)
+	}
+	for _, a := range rel.Assets {
+		if a.Name != artifact {
+			continue
+		}
+		info := &AssetInfo{Size: a.Size, Digest: a.Digest}
+		if token == "" {
+			info.DownloadURL = publicDownloadURL(repo, tag, artifact)
+			return info, nil
+		}
+		if a.URL == "" {
+			return nil, fmt.Errorf("github: asset %q in %s/%s@%s has no API URL", artifact, owner, name, tag)
+		}
+		info.DownloadURL = a.URL
+		info.Headers = map[string]string{"Authorization": "Bearer " + token, "Accept": "application/octet-stream"}
+		return info, nil
+	}
+	return nil, &assetNotFoundError{asset: artifact, tag: tag, owner: owner, repo: name}
 }

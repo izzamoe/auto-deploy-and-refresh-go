@@ -128,15 +128,30 @@ func telegramConfigComplete(cfg store.TelegramConfig) bool {
 	return cfg.Enabled && cfg.AppID != 0 && cfg.AppHash != "" && cfg.BotToken != "" && cfg.ChatUsername != ""
 }
 
-// maskBotToken hides all but the last 4 characters of a bot token so it is
-// never fully re-exposed to the SPA after being saved (the same
-// write-mostly-secret spirit as webhook secrets elsewhere in this
-// codebase, but surfaced as a masked value here instead of omitted
-// entirely, per the product requirement for this field).
+// maskBotToken masks a bot token so it is never re-exposed to the SPA after being
+// saved (the same write-mostly-secret spirit as webhook secrets elsewhere in this
+// codebase, but surfaced as a masked value here instead of omitted entirely, per the
+// product requirement for this field).
 func maskBotToken(token string) string { return maskSecret(token) }
 
-// maskSecret hides all but the last 4 characters of a stored secret (B27).
+// secretMaskMarker is the fixed part of a mask: it says "a value is stored" without
+// revealing how long it is.
+const secretMaskMarker = "••••••••"
+
+// maskSecret masks a stored secret (B27) as a fixed marker followed by its public
+// fingerprint (sha256, first 12 hex), so neither the length nor any character of the
+// value leaks (NC-35, FR-068); the fingerprint still tells two values apart.
 func maskSecret(token string) string {
+	if token == "" {
+		return ""
+	}
+	return secretMaskMarker + envFingerprint(token)
+}
+
+// legacyMaskSecret is the mask format of v1.18.0 (asterisks for all but the last 4
+// characters). It is never produced any more; it is only recognised when a form loaded
+// before the upgrade sends it back.
+func legacyMaskSecret(token string) string {
 	if token == "" {
 		return ""
 	}
@@ -145,6 +160,12 @@ func maskSecret(token string) string {
 		return strings.Repeat("*", len(token))
 	}
 	return strings.Repeat("*", len(token)-visible) + token[len(token)-visible:]
+}
+
+// isMaskOf reports whether a submitted value is the mask (current or v1.18.0 format) of
+// the stored secret, i.e. the form sent the placeholder back and the secret is kept.
+func isMaskOf(submitted, stored string) bool {
+	return stored != "" && (submitted == maskSecret(stored) || submitted == legacyMaskSecret(stored))
 }
 
 type telegramConfigResponse struct {
@@ -212,14 +233,14 @@ func (h *TelegramConfigHandler) SaveTelegramConfigHertz(ctx context.Context, c *
 	}
 
 	botToken := body.BotToken
-	if botToken == "" || botToken == maskBotToken(current.BotToken) {
+	if botToken == "" || isMaskOf(botToken, current.BotToken) {
 		botToken = current.BotToken
 	}
 	if body.ClearBotToken {
 		botToken = ""
 	}
 	appHash := strings.TrimSpace(body.AppHash)
-	if appHash == "" || appHash == maskSecret(current.AppHash) {
+	if appHash == "" || isMaskOf(appHash, current.AppHash) {
 		appHash = current.AppHash
 	}
 	if body.ClearAppHash {

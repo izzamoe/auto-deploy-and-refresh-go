@@ -324,5 +324,9 @@ export const api = {
   getTelegram: (o?: Sig) => apiFetch<Ok<"getTelegramConfig">>("/telegram", o),
   saveTelegram: (body: Body<"saveTelegramConfig">) => apiFetch<Ok<"saveTelegramConfig">>("/telegram", { method: "POST", body }),
   getSystemLogs: (lines?: number, o?: Sig) => apiFetch<Ok<"getSystemLogs">>("/system/logs", { query: { lines }, ...o }),
+  listProposals: (query: { status?: Schemas["ProposalStatus"]; appId?: string } = {}, o?: Sig) => apiFetch<Ok<"listProposals">>("/proposals", { query, ...o }),
+  approveProposal: (proposalId: string, body?: { password?: string }) =>
+    apiFetch<Ok<"approveProposal">>(`/proposals/${enc(proposalId)}/approve`, { method: "POST", body }),
+  rejectProposal: (proposalId: string) => apiFetch<Ok<"rejectProposal">>(`/proposals/${enc(proposalId)}/reject`, { method: "POST" }),
   getStats: (query: { range?: "7d" | "30d"; tz?: string } = {}, o?: Sig) => apiFetch<Ok<"getStats">>("/stats", { query, ...o }),
 };

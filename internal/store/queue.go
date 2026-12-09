@@ -18,6 +18,13 @@ var ErrDuplicate = errors.New("tag already pending or in progress")
 var ErrQueueFull = errors.New("deploy queue is full")
 var ErrInvalidTag = errors.New("invalid tag")
 
+// ValidateTag reports whether tag is acceptable for a job (ErrInvalidTag otherwise); the preflight
+// uses it to refuse a tag the queue would refuse.
+func ValidateTag(tag string) error { return validateTag(tag) }
+
+// MaxPending is how many pending jobs one app may have (the queue is full beyond it).
+func (q *DeployQueue) MaxPending() int { return q.maxPending }
+
 // validateTag guards the release tag before it is interpolated into the GitHub
 // download URL (https://github.com/{repo}/releases/download/{tag}/{artifact}).
 // It rejects path-traversal and URL-metacharacter sequences that could redirect
@@ -73,8 +80,14 @@ type DownloadSummary struct {
 }
 
 type DeployQueue struct {
-	onEnqueue  atomic.Pointer[func()] // wakes the coordinator (FR-048)
-	observer   atomic.Pointer[jobObserverBox]
+	onEnqueue atomic.Pointer[func()] // wakes the coordinator (FR-048)
+	observer  atomic.Pointer[jobObserverBox]
+	// extra are the observers added with AddJobObserver (003 R-A3: fan-out); an immutable
+	// slice replaced under extraMu.
+	extra   atomic.Pointer[[]*jobObserverBox]
+	extraMu sync.Mutex
+	// colsCache remembers that the 003 job columns exist (cols()).
+	colsCache  atomic.Pointer[jobColumns]
 	db         *sql.DB
 	maxPending int
 	// activeCache is an immutable snapshot of every non-terminal deploy job,
@@ -139,6 +152,17 @@ func (q *DeployQueue) InvalidateActiveJobsCache() {
 	q.activeCacheMu.Lock()
 	q.activeCache.Store(nil)
 	q.activeCacheMu.Unlock()
+}
+
+// HasRunningJob reports whether a deploy of appID is running now (in progress or being
+// canceled). A job that only waits in the queue is not running. A read error counts as
+// "running": the crash-loop watcher then skips the app for one round instead of guessing.
+func (q *DeployQueue) HasRunningJob(appID string) bool {
+	var one int
+	err := q.db.QueryRow(
+		`SELECT 1 FROM deploy_jobs WHERE app_id = ? AND status IN ('in_progress', 'cancel_requested') LIMIT 1`, appID,
+	).Scan(&one)
+	return !errors.Is(err, sql.ErrNoRows) // a row, or a read error (see above), is "running"
 }
 
 func generateJobID() (string, error) {
@@ -227,10 +251,14 @@ func (q *DeployQueue) Migrate() error {
 	// (from before this guard existed), so demote the extras first: keep the
 	// earliest-enqueued job per (app_id, tag) and mark the rest failed. This
 	// runs at startup before RecoverStale, when no deploy is actually executing.
+	superseded := "" // 003 FR-029: failure_code when the column exists (later starts)
+	if c := q.cols(); c.v1 && c.v3 {
+		superseded = ", failure_code = 'superseded'"
+	}
 	if _, err := q.db.Exec(
 		`UPDATE deploy_jobs SET status = 'failed',
 		        error_msg = 'superseded: duplicate active job removed during migration',
-		        updated_at = CURRENT_TIMESTAMP
+		        updated_at = CURRENT_TIMESTAMP` + superseded + `
 		 WHERE id IN (
 		     SELECT id FROM (
 		         SELECT id, ROW_NUMBER() OVER (
@@ -371,11 +399,52 @@ func (q *DeployQueue) SetJobObserver(o JobObserver) {
 	q.observer.Store(&jobObserverBox{o: o})
 }
 
-func (q *DeployQueue) observing() bool { return q.observer.Load() != nil }
+// AddJobObserver adds an observer next to the primary one (003: the job waiter) and returns
+// the func that removes it. Every observer is called on the writer's goroutine and must not
+// block.
+func (q *DeployQueue) AddJobObserver(o JobObserver) (remove func()) {
+	box := &jobObserverBox{o: o}
+	q.extraMu.Lock()
+	var cur []*jobObserverBox
+	if p := q.extra.Load(); p != nil {
+		cur = *p
+	}
+	next := append(append([]*jobObserverBox(nil), cur...), box)
+	q.extra.Store(&next)
+	q.extraMu.Unlock()
+	return func() {
+		q.extraMu.Lock()
+		defer q.extraMu.Unlock()
+		var cur []*jobObserverBox
+		if p := q.extra.Load(); p != nil {
+			cur = *p
+		}
+		next := make([]*jobObserverBox, 0, len(cur))
+		for _, b := range cur {
+			if b != box {
+				next = append(next, b)
+			}
+		}
+		q.extra.Store(&next)
+	}
+}
+
+func (q *DeployQueue) observing() bool {
+	if q.observer.Load() != nil {
+		return true
+	}
+	p := q.extra.Load()
+	return p != nil && len(*p) > 0
+}
 
 func (q *DeployQueue) notify(t JobTransition) {
 	if b := q.observer.Load(); b != nil {
 		b.o.OnJobTransition(t)
+	}
+	if p := q.extra.Load(); p != nil {
+		for _, b := range *p {
+			b.o.OnJobTransition(t)
+		}
 	}
 }
 
@@ -398,31 +467,71 @@ func (q *DeployQueue) Close() error {
 }
 
 func (q *DeployQueue) Enqueue(appID, tag string) error {
-	return q.enqueue(appID, tag, "webhook")
+	_, err := q.enqueue(appID, tag, "webhook")
+	return sentinelDuplicate(err)
 }
 
 func (q *DeployQueue) EnqueueManual(appID, tag string) error {
+	_, err := q.enqueue(appID, tag, "manual_deploy")
+	return sentinelDuplicate(err)
+}
+
+// EnqueueWithID is Enqueue (trigger webhook) returning the new job's id; a duplicate is a
+// *DuplicateError naming the job already pending or running (003 FR-023, R-A1).
+func (q *DeployQueue) EnqueueWithID(appID, tag string) (string, error) {
+	return q.enqueue(appID, tag, "webhook")
+}
+
+// EnqueueManualWithID is EnqueueManual returning the job id (or a *DuplicateError).
+func (q *DeployQueue) EnqueueManualWithID(appID, tag string) (string, error) {
 	return q.enqueue(appID, tag, "manual_deploy")
+}
+
+// DuplicateError is ErrDuplicate with the id of the active job of the same tag
+// (errors.Is(err, ErrDuplicate) holds).
+type DuplicateError struct{ ActiveJobID string }
+
+func (e *DuplicateError) Error() string        { return ErrDuplicate.Error() }
+func (e *DuplicateError) Is(target error) bool { return target == ErrDuplicate }
+
+// sentinelDuplicate keeps the v1 API returning the ErrDuplicate sentinel itself.
+func sentinelDuplicate(err error) error {
+	if errors.Is(err, ErrDuplicate) {
+		return ErrDuplicate
+	}
+	return err
+}
+
+// duplicateOf builds the *DuplicateError of (appID, tag) with its active job, if any.
+func (q *DeployQueue) duplicateOf(appID, tag string) error {
+	var id string
+	err := q.db.QueryRow(
+		`SELECT id FROM deploy_jobs WHERE app_id = ? AND tag = ? AND status IN ('pending', 'in_progress', 'cancel_requested') ORDER BY seq DESC LIMIT 1`,
+		appID, tag).Scan(&id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("deploy_queue: active job of duplicate: %w", err)
+	}
+	return &DuplicateError{ActiveJobID: id}
 }
 
 // enqueue inserts a pending job. The per-app quota is part of the INSERT itself (one
 // statement, atomic in SQLite): a count-then-insert in two statements let concurrent
 // callers all pass the count (B24, FR-049).
-func (q *DeployQueue) enqueue(appID, tag, trigger string) error {
+func (q *DeployQueue) enqueue(appID, tag, trigger string) (string, error) {
 	if err := validateTag(tag); err != nil {
-		return err
+		return "", err
 	}
 	dup, err := q.IsDuplicate(appID, tag)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if dup {
-		return ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 
 	jobID, err := generateJobID()
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	res, err := q.db.Exec(
@@ -435,24 +544,25 @@ func (q *DeployQueue) enqueue(appID, tag, trigger string) error {
 	// The partial UNIQUE index is the backstop for the check-then-insert race:
 	// a concurrent Enqueue that also passed IsDuplicate loses here.
 	if isUniqueViolation(err) {
-		return ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
-		return rowsErr
+		return "", rowsErr
 	} else if n == 0 {
-		return ErrQueueFull
+		return "", ErrQueueFull
 	}
 	// The observer hears about the pending job before the coordinator is woken, so the
 	// pending event precedes the in_progress one.
 	q.notify(JobTransition{Kind: JobEnqueued, JobID: jobID, AppID: appID, Tag: tag, Trigger: trigger, Status: "pending"})
 	q.enqueued()
-	return nil
+	return jobID, nil
 }
 
 func (q *DeployQueue) DequeueNext(appID string) (id, tag string, err error) {
+	startedAt := q.cols().startedAt() // before the transaction takes the only connection
 	tx, err := q.db.Begin()
 	if err != nil {
 		return "", "", err
@@ -472,7 +582,7 @@ func (q *DeployQueue) DequeueNext(appID string) (id, tag string, err error) {
 	}
 
 	_, err = tx.Exec(
-		`UPDATE deploy_jobs SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		`UPDATE deploy_jobs SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP`+startedAt+` WHERE id = ?`,
 		id,
 	)
 	if err != nil {
@@ -507,7 +617,7 @@ func (q *DeployQueue) MarkDone(id string, success bool, errMsg string, summary *
 	}
 
 	res, err := q.db.Exec(
-		`UPDATE deploy_jobs SET status = ?, error_msg = ?, download_bytes = ?, download_duration_ms = ?, download_speed_bps = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('in_progress', 'cancel_requested')`,
+		`UPDATE deploy_jobs SET status = ?, error_msg = ?, download_bytes = ?, download_duration_ms = ?, download_speed_bps = ?, updated_at = CURRENT_TIMESTAMP`+q.cols().finishedAt()+` WHERE id = ? AND status IN ('in_progress', 'cancel_requested')`,
 		status, nullMsg, downloadBytes, downloadDurationMs, downloadSpeedBPS, id,
 	)
 	q.InvalidateActiveJobsCache()
@@ -599,9 +709,13 @@ var ErrSelfDeployInFlight = errors.New("self-deploy in flight: the restarted pro
 // none stays active forever (FR-044, NFR-007). It runs at startup, after a
 // self-deploy has been settled.
 func (q *DeployQueue) RecoverStale() error {
+	finishedAt := q.cols().finishedAt() // before any transaction takes the only connection
+	if c := q.cols(); c.v1 && c.v3 {
+		finishedAt += ", failure_code = 'process_crashed'" // 003 FR-029
+	}
 	if !q.observing() {
 		_, err := q.db.Exec(
-			`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP WHERE status IN ('in_progress', 'cancel_requested')`,
+			`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP` + finishedAt + ` WHERE status IN ('in_progress', 'cancel_requested')`,
 		)
 		q.InvalidateActiveJobsCache()
 		return err
@@ -632,7 +746,7 @@ func (q *DeployQueue) RecoverStale() error {
 	}
 	rows.Close()
 	if _, err := tx.Exec(
-		`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP WHERE status IN ('in_progress', 'cancel_requested')`,
+		`UPDATE deploy_jobs SET status = 'failed', error_msg = 'recovered: process crashed', updated_at = CURRENT_TIMESTAMP` + finishedAt + ` WHERE status IN ('in_progress', 'cancel_requested')`,
 	); err != nil {
 		return err
 	}
@@ -745,6 +859,41 @@ func (q *DeployQueue) ListAllHistoryPaged(limit, offset int) ([]JobRecord, error
 	return items, rows.Err()
 }
 
+// ListHistoryPagedForApps is ListAllHistoryPaged restricted to appIDs (nil = every
+// app): the history of a scoped token (003 FR-004).
+func (q *DeployQueue) ListHistoryPagedForApps(appIDs []string, limit, offset int) ([]JobRecord, error) {
+	where, args := appIDFilter("app_id", appIDs)
+	rows, err := q.db.Query(
+		`SELECT id, app_id, tag, status, trigger_type, COALESCE(retry_of_job_id, ''), COALESCE(error_msg, ''), download_bytes, download_duration_ms, download_speed_bps, created_at, updated_at
+		 FROM deploy_jobs WHERE 1 = 1`+where+` ORDER BY seq DESC LIMIT ? OFFSET ?`,
+		append(args, limit, offset)...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var items []JobRecord
+	for rows.Next() {
+		item, err := scanJobRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// CountHistoryForApps is CountAllHistory restricted to appIDs (nil = every app).
+func (q *DeployQueue) CountHistoryForApps(appIDs []string) (int, error) {
+	where, args := appIDFilter("app_id", appIDs)
+	var total int
+	if err := q.db.QueryRow(`SELECT COUNT(*) FROM deploy_jobs WHERE 1 = 1`+where, args...).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
 // CountAllHistory returns the total number of history rows across every app.
 func (q *DeployQueue) CountAllHistory() (int, error) {
 	var total int
@@ -773,7 +922,7 @@ func (q *DeployQueue) CreateRetryJob(originalJobID, appID, tag string) (string, 
 		return "", err
 	}
 	if dup {
-		return "", ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 
 	jobID, err := generateJobID()
@@ -781,16 +930,25 @@ func (q *DeployQueue) CreateRetryJob(originalJobID, appID, tag string) (string, 
 		return "", err
 	}
 
-	_, err = q.db.Exec(
-		`INSERT INTO deploy_jobs (id, seq, app_id, tag, status, trigger_type, retry_of_job_id) VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM deploy_jobs), ?, ?, 'pending', 'manual_retry', ?)`,
-		jobID, appID, tag, originalJobID,
+	// 003 FR-063 (NC-21): the per-app pending quota applies to a retry as to any enqueue,
+	// in the same single statement.
+	res, err := q.db.Exec(
+		`INSERT INTO deploy_jobs (id, seq, app_id, tag, status, trigger_type, retry_of_job_id)
+		 SELECT ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM deploy_jobs), ?, ?, 'pending', 'manual_retry', ?
+		 WHERE (SELECT COUNT(*) FROM deploy_jobs WHERE app_id = ? AND status = 'pending') < ?`,
+		jobID, appID, tag, originalJobID, appID, q.maxPending,
 	)
 	q.InvalidateActiveJobsCache()
 	if isUniqueViolation(err) {
-		return "", ErrDuplicate
+		return "", q.duplicateOf(appID, tag)
 	}
 	if err != nil {
 		return "", fmt.Errorf("create retry job: insert: %w", err)
+	}
+	if n, rowsErr := res.RowsAffected(); rowsErr != nil {
+		return "", rowsErr
+	} else if n == 0 {
+		return "", ErrQueueFull
 	}
 	q.notify(JobTransition{Kind: JobEnqueued, JobID: jobID, AppID: appID, Tag: tag, Trigger: "manual_retry", Status: "pending"})
 	q.enqueued()

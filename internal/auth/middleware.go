@@ -4,15 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"log/slog"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
-	"github.com/izzamoe/auto-deploy/internal/store"
 )
 
 const (
@@ -36,6 +33,15 @@ type Principal struct {
 	ExpiresAt          time.Time
 	AbsoluteExpiresAt  time.Time
 	TokenVersion       int // session principals: token_version of the verified cookie
+
+	// Token principals (003): the grant of the API token. TokenKind is
+	// store.TokenKindLegacyFull (v1.18.0 behaviour) or store.TokenKindScoped; Scopes and
+	// AppIDs (["*"] = every app) only restrict scoped tokens (FR-001).
+	TokenKind      string
+	TokenName      string
+	Scopes         []string
+	AppIDs         []string
+	TokenExpiresAt *time.Time
 }
 
 // Principal kinds.
@@ -53,14 +59,16 @@ type MiddlewareConfig struct {
 	TokenLimiter *Window
 	ClientIP     *ClientIPResolver
 	Now          func() time.Time
+	// JobApp resolves the app of a job id for routes keyed by job (scope registry
+	// AppFromJob). ok=false (unknown job) answers 404 to a scoped token. Nil: every
+	// job route is 404 for scoped tokens (fail closed).
+	JobApp func(jobID string) (appID string, ok bool)
 }
 
 type middleware struct {
 	cfg MiddlewareConfig
 	now func() time.Time
-
-	usedMu   sync.Mutex
-	tokenUse map[string]time.Time
+	ta  *TokenAuthenticator
 }
 
 // Middleware authenticates /admin/api/v1 and /admin/events/v1/ws requests.
@@ -75,10 +83,15 @@ type middleware struct {
 //
 // The admin password is never accepted as a Basic credential.
 func Middleware(cfg MiddlewareConfig) app.HandlerFunc {
-	m := &middleware{cfg: cfg, now: cfg.Now, tokenUse: map[string]time.Time{}}
+	m := &middleware{cfg: cfg, now: cfg.Now}
 	if m.now == nil {
 		m.now = time.Now
 	}
+	var users UserSource
+	if cfg.Sessions != nil {
+		users = cfg.Sessions.Users()
+	}
+	m.ta = NewTokenAuthenticator(cfg.Tokens, users, m.now)
 	if m.cfg.ClientIP == nil {
 		m.cfg.ClientIP = NewClientIPResolver(nil)
 	}
@@ -165,24 +178,32 @@ func (m *middleware) serveAuthorization(ctx context.Context, c *app.RequestConte
 		return
 	}
 
+	// FR-066 (NC-09): a VALID token is served even when its IP is blocked for failed
+	// attempts (clients behind one proxy share an IP); only failures are counted, and
+	// a failure from a blocked IP stays 429.
 	ip := m.cfg.ClientIP.FromContext(c)
-	if m.cfg.TokenLimiter != nil {
-		if blocked, retry := m.cfg.TokenLimiter.Blocked(ip); blocked {
-			WriteRateLimited(c, retry)
-			c.Abort()
-			return
-		}
-	}
-
-	principal, ok := m.authenticateToken(token)
-	if !ok {
+	principal, result := m.ta.Authenticate(token)
+	if result != TokenOK {
 		if m.cfg.TokenLimiter != nil {
+			if blocked, retry := m.cfg.TokenLimiter.Blocked(ip); blocked {
+				WriteRateLimited(c, retry)
+				c.Abort()
+				return
+			}
 			m.cfg.TokenLimiter.Add(ip)
+		}
+		if result == TokenExpired {
+			// FR-008: a scoped token past its expiry gets a specific code.
+			m.reject401(c, httpx.CodeTokenExpired, "API token expired", false, cookieErr != nil)
+			return
 		}
 		m.denyUnauthorized(c, basic, cookieErr)
 		return
 	}
-	if tokenForbidden(path) {
+	// The authenticated token is known from here on, also for a request refused below: its
+	// audit row (003 FR-018) names the token. Handlers never run for a refused request.
+	c.Set(ctxKeyPrincipal, principal)
+	if tokenForbidden(path) || sessionOnlyRoute(c) {
 		httpx.WriteError(c, 403, httpx.CodeForbidden, "API tokens cannot use this endpoint")
 		c.Abort()
 		return
@@ -192,49 +213,11 @@ func (m *middleware) serveAuthorization(ctx context.Context, c *app.RequestConte
 		c.Abort()
 		return
 	}
-	c.Set(ctxKeyPrincipal, principal)
-	c.Next(ctx)
-}
-
-// authenticateToken resolves an API token to its owner. Anything that does not look
-// like a token (an admin password sent as Basic, for one) fails without touching the
-// database. A lookup or user-load error fails closed.
-func (m *middleware) authenticateToken(token string) (Principal, bool) {
-	if !strings.HasPrefix(token, TokenPrefix) || m.cfg.Tokens == nil {
-		return Principal{}, false
-	}
-	tok, err := m.cfg.Tokens.FindActiveByHash(HashToken(token))
-	if err != nil {
-		if !errors.Is(err, store.ErrAPITokenNotFound) {
-			slog.Error("auth: api token lookup failed; denying request", "err", err)
-		}
-		return Principal{}, false
-	}
-	user, err := m.cfg.Sessions.Users().GetByID(tok.UserID)
-	if err != nil {
-		if !errors.Is(err, store.ErrAdminUserNotFound) {
-			slog.Error("auth: token owner lookup failed; denying request", "err", err)
-		}
-		return Principal{}, false
-	}
-	m.markTokenUsed(tok.ID)
-	return Principal{Kind: KindToken, UserID: user.ID, Username: user.Username, MustChangePassword: user.MustChangePassword, TokenID: tok.ID}, true
-}
-
-// markTokenUsed records last_used_at at most once a minute per token.
-func (m *middleware) markTokenUsed(id string) {
-	now := m.now()
-	m.usedMu.Lock()
-	last, seen := m.tokenUse[id]
-	if seen && now.Sub(last) < touchInterval {
-		m.usedMu.Unlock()
+	if principal.IsScoped() && !m.authorizeScoped(c, principal) {
 		return
 	}
-	m.tokenUse[id] = now
-	m.usedMu.Unlock()
-	if err := m.cfg.Tokens.MarkUsed(id, now.UTC()); err != nil {
-		slog.Warn("auth: token last_used update failed", "err", err)
-	}
+	c.Set(ctxKeyPrincipal, principal)
+	c.Next(ctx)
 }
 
 // denySession answers "not signed in": session_revoked when the presented cookie was

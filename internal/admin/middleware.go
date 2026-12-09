@@ -7,6 +7,7 @@ import (
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/cloudwego/hertz/pkg/app/middlewares/server/recovery"
 	"github.com/cloudwego/hertz/pkg/app/server"
+	"github.com/izzamoe/auto-deploy/internal/auth"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
 )
 
@@ -23,5 +24,8 @@ func SetupMiddlewareWithOptions(h *server.Hertz, sec SecurityHeadersConfig) {
 	})))
 
 	h.Use(httpx.RequestID())
+	// 003 FR-018/FR-022: one audit result row per mutation request; fail closed when the
+	// audit log cannot be written (a no-op until main installs the audit store).
+	h.Use(auth.AuditMutations())
 	h.Use(SecurityHeaders(sec))
 }

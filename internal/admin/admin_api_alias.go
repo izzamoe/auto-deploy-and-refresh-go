@@ -15,7 +15,22 @@ const (
 
 // noLegacyAlias lists endpoints that are new in v1: they never existed under the
 // pre-v1 prefix, so there is nothing to keep working.
-var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions"}
+var noLegacyAlias = []string{"/session", "/tokens", "/stats", "/account/sessions", "/audit", "/context", "/proposals", "/feedback", "/manifests", "/outgoing-webhooks", "/changelog",
+	"/settings/gitlab"} // PR #4: new in v1, merged without a pre-v1 alias (no client ever used one)
+
+// noLegacyAliasRoutes lists single routes ("METHOD /rest") added by 003 on a path that
+// does have a pre-v1 alias for its older methods (PATCH next to GET/PUT env): only the
+// new method stays without an alias.
+var noLegacyAliasRoutes = map[string]bool{
+	"PATCH /apps/:id/env":             true,
+	"POST /apps/:id/env/:name/reveal": true,
+	"GET /jobs/:job_id":               true, // 003 FR-024 (next to the older /jobs/:job_id/logs)
+	"GET /jobs/:job_id/wait":          true, // 003 FR-026
+	"GET /apps/:id/context":           true, // 003 FR-038
+	"POST /apps/:id/rollback":         true, // 003 FR-044
+	"POST /apps/:id/config/apply":     true, // 003 FR-049
+	"GET /apps/:id/diagnose":          true, // 003 FR-040
+}
 
 // RegisterLegacyAPIAliases keeps the pre-v1 paths (/admin/api/*) working for ONE
 // release (Q-7): every /admin/api/v1/* route registered on h so far is also mounted
@@ -30,7 +45,7 @@ func RegisterLegacyAPIAliases(h *server.Hertz, authMW app.HandlerFunc) {
 			continue
 		}
 		rest := strings.TrimPrefix(ri.Path, apiV1Prefix)
-		if isNewInV1(rest) {
+		if isNewInV1(rest) || noLegacyAliasRoutes[ri.Method+" "+rest] {
 			continue
 		}
 		h.Handle(ri.Method, apiLegacyPrefix+rest, authMW, deprecatedAlias, ri.HandlerFunc)

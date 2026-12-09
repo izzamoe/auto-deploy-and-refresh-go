@@ -216,8 +216,8 @@ every visitor shares the proxy's single rate-limit bucket. An invalid entry stop
 Each application configured in the Admin UI has a unique webhook secret.
 1. Create your application in the Admin UI.
 2. Add the following secrets to your GitHub repository (Settings → Secrets and variables → Actions):
-   - `DEPLOY_WEBHOOK_SECRET`: The secret token generated for the app.
-   - `DEPLOY_WEBHOOK_URL`: `http://YOUR_SERVER_IP:9000`
+   - `DEPLOY_TOKEN`: The webhook secret generated for the app (the "deploy token").
+   - `DEPLOY_URL`: The base URL of the server, without a path, e.g. `http://YOUR_SERVER_IP:9000`
 
 Refer to `deploy-step.yml` for an optional/manual workflow snippet to include in a workflow that should notify this service.
 The repository release workflow does not include that webhook call automatically; if you copy the snippet into another workflow, keep it after the GitHub release publish step so deployments only see already-published assets.
@@ -235,6 +235,7 @@ The repository release workflow does not include that webhook call automatically
 | `COOKIE_SECURE` | `true` | No | `Secure` flag and `__Host-` name of the session cookie. Plain-HTTP use must set `false` explicitly |
 | `TRUSTED_PROXY_CIDRS` | empty | **Yes behind a proxy** | Comma-separated CIDRs/IPs whose `CF-Connecting-IP`/`X-Forwarded-For` are trusted; see [Reverse proxy and client IP](#reverse-proxy-and-client-ip) |
 | `GITHUB_TOKEN` | empty | No | Raises the GitHub API rate limit and enables private-repository downloads (also settable in the admin UI) |
+| `ARTIFACT_WAIT_SEC` | `120` | No | Seconds a **webhook** deploy waits for the release asset when the release already exists but its asset is not uploaded yet (CI calls the webhook before the upload finished); asks again every 20 s, then fails with `artifact_not_found`. `0` turns the wait off. Manual deploys and retries never wait |
 
 The former admin username/password variables are gone: accounts live in the database (first password in
 `initial-admin-password`); setting the old variables has no effect (a start-up warning names them).

@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "app.create",
+        "app.register",
+        "app.delete",
+        "app.update_sensitive",
+        "service_unit.apply",
+        "service.stop",
+        "webhook_secret.rotate",
+        "env.secret_set",
+        "env.secret_unset",
+        "github.config",
+        "gitlab.config",
+        "telegram.config",
+        "outgoing_webhook.config",
+        "manifest.apply_sensitive"
+      ]
+    },
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "App name (preferred) or appId."
+    },
+    "params": {
+      "type": "object",
+      "description": "Parameters of the action; the service validates them per action and refuses unknown fields."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "description": "Shown to the owner as an untrusted quote."
+    }
+  },
+  "required": [
+    "action",
+    "params",
+    "reason"
+  ]
+}

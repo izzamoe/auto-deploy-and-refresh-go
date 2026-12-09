@@ -7,6 +7,7 @@ import (
 
 	"github.com/cloudwego/hertz/pkg/app"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
+	"github.com/izzamoe/auto-deploy/internal/store"
 )
 
 // Audit event names (NFR-006).
@@ -24,9 +25,11 @@ const (
 	EventAppUpdated       = "app.updated"
 	EventAppDeleted       = "app.deleted"
 	EventAppSecretRotated = "app.secret_rotated"
-	EventDeployManual     = "deploy.manual"
-	EventDeployCancel     = "deploy.cancel"
-	EventDeployRollback   = "deploy.rollback"
+	// EventAppSecretRevealed: a session showed one secret env value (003 FR-011, Q14).
+	EventAppSecretRevealed = "app.secret_revealed"
+	EventDeployManual      = "deploy.manual"
+	EventDeployCancel      = "deploy.cancel"
+	EventDeployRollback    = "deploy.rollback"
 )
 
 var (
@@ -61,6 +64,12 @@ func AuditRequest(c *app.RequestContext, event, userID string, attrs ...any) {
 	auditMu.RUnlock()
 	base := []any{"event", event, "requestId", httpx.FromContext(c), "userId", userID, "ip", resolver.FromContext(c)}
 	slog.Info("audit", append(base, redactAttrs(attrs)...)...)
+	// 003 R-D1: the same event is the request's audit RESULT row (AuditMutations then
+	// writes no other one).
+	if currentSink() != nil {
+		writeRow(c, event, auditOutcomeOf(event), "", attrs)
+		c.Set(ctxAuditWritten, true)
+	}
 }
 
 // AuditBackground logs an audit event that has no HTTP request (a deploy that was
@@ -68,6 +77,27 @@ func AuditRequest(c *app.RequestContext, event, userID string, attrs ...any) {
 func AuditBackground(event string, attrs ...any) {
 	base := []any{"event", event, "requestId", "", "userId", "", "ip", ""}
 	slog.Info("audit", append(base, redactAttrs(attrs)...)...)
+	if sink := currentSink(); sink != nil {
+		e := &store.AuditEntry{Event: event, ActorKind: ActorSystem, Outcome: store.AuditOK}
+		params := map[string]any{}
+		red := redactAttrs(attrs)
+		for i := 0; i+1 < len(red); i += 2 {
+			key, _ := red[i].(string)
+			if s, ok := red[i+1].(string); ok && key == "appId" {
+				e.AppID = s
+				continue
+			}
+			if s, ok := red[i+1].(string); ok && key == "proposalId" {
+				e.ProposalID = s
+				continue
+			}
+			params[key] = red[i+1]
+		}
+		e.ParamsJSON = paramsJSON(params)
+		if err := sink.Append(e); err != nil {
+			slog.Error("audit: write failed", "event", event, "err", err)
+		}
+	}
 }
 
 func secretKey(key string) bool {

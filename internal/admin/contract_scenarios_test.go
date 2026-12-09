@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/store"
 )
 
 // notYetCovered lists IMPLEMENTED operations that have no contract case yet, with the
@@ -117,6 +118,14 @@ func TestContract(t *testing.T) {
 		e.do(contractCall{op: "saveAppEnv", method: "PUT", path: "/admin/api/v1/apps/" + appID + "/env",
 			body: map[string]any{"envVars": []map[string]string{{"name": "1BAD", "value": "x"}}}, status: 400, invalid: true})
 		e.do(contractCall{op: "saveAppEnv", method: "PUT", path: "/admin/api/v1/apps/nope/env", body: map[string]any{"envVars": []any{}}, status: 404})
+		// 003 T034: partial env change and the session-only reveal (FR-011, FR-012).
+		e.do(contractCall{op: "patchAppEnv", method: "PATCH", path: "/admin/api/v1/apps/" + appID + "/env",
+			body: map[string]any{"set": map[string]string{"MODE": "staging", "API_TOKEN": "contract-secret-value"}}, status: 200})
+		e.do(contractCall{op: "patchAppEnv", method: "PATCH", path: "/admin/api/v1/apps/" + appID + "/env",
+			body: map[string]any{"set": map[string]string{"1BAD": "x"}}, status: 400, invalid: true})
+		e.do(contractCall{op: "patchAppEnv", method: "PATCH", path: "/admin/api/v1/apps/nope/env", body: map[string]any{"unset": []string{"MODE"}}, status: 404})
+		e.do(contractCall{op: "revealAppEnvSecret", method: "POST", path: "/admin/api/v1/apps/" + appID + "/env/API_TOKEN/reveal", status: 200})
+		e.do(contractCall{op: "revealAppEnvSecret", method: "POST", path: "/admin/api/v1/apps/" + appID + "/env/MODE/reveal", status: 404})
 
 		e.do(contractCall{op: "getAppArgs", method: "GET", path: "/admin/api/v1/apps/" + appID + "/args", status: 200})
 		e.do(contractCall{op: "saveAppArgs", method: "PUT", path: "/admin/api/v1/apps/" + appID + "/args", body: map[string]any{"args": []string{"--verbose"}}, status: 200})
@@ -141,12 +150,90 @@ func TestContract(t *testing.T) {
 		e.do(contractCall{op: "listHistory", method: "GET", path: "/admin/api/v1/history", status: 200})
 		e.do(contractCall{op: "listHistory", method: "GET", path: "/admin/api/v1/history?appId=nope", status: 404})
 
+		// 003 T055 follow-up (HANDOFF §6c.5): the job handle endpoints.
+		e.do(contractCall{op: "getJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID, status: 200})
+		e.do(contractCall{op: "getJob", method: "GET", path: "/admin/api/v1/jobs/nope", status: 404})
+		e.do(contractCall{op: "getJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID, noCookie: true, status: 401})
+		e.do(contractCall{op: "waitJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID + "/wait?timeout=1", status: 200}) // pending: answers after the server hold
+		e.do(contractCall{op: "waitJob", method: "GET", path: "/admin/api/v1/jobs/" + jobID + "/wait?timeout=0", status: 400, invalid: true})
+		e.do(contractCall{op: "waitJob", method: "GET", path: "/admin/api/v1/jobs/nope/wait?timeout=1", status: 404})
+
 		e.do(contractCall{op: "getJobLogs", method: "GET", path: "/admin/api/v1/jobs/" + jobID + "/logs", status: 200})
 		e.do(contractCall{op: "retryJob", method: "POST", path: "/admin/api/v1/history/" + jobID + "/retry", status: 409}) // same tag already pending
 		e.do(contractCall{op: "retryJob", method: "POST", path: "/admin/api/v1/history/nope/retry", status: 404})
 		e.do(contractCall{op: "cancelJob", method: "POST", path: "/admin/api/v1/jobs/" + jobID + "/cancel", status: 200})
 		e.do(contractCall{op: "cancelAppJobs", method: "POST", path: "/admin/api/v1/apps/" + appID + "/cancel", status: 200})
 		e.do(contractCall{op: "cancelAppJobs", method: "POST", path: "/admin/api/v1/apps/nope/cancel", status: 404})
+	})
+
+	// 003 T081 (rollbackApp): the history of an app with two releases that ran, then a rollback.
+	t.Run("rollback", func(t *testing.T) {
+		_, body := e.do(contractCall{op: "createApp", method: "POST", path: "/admin/api/v1/apps", status: 201, body: map[string]any{
+			"name": "rb-app", "binaryPath": "/opt/rb/app", "serviceName": "rb.service",
+			"githubRepo": "owner/rb", "artifactName": "rb-linux", "webhookSecret": strings.Repeat("k", 32),
+		}})
+		rbID := jsonField(t, body, "app", "id")
+		for _, tag := range []string{"v1.0.0", "v2.0.0"} {
+			if err := e.queue.Enqueue(rbID, tag); err != nil {
+				t.Fatal(err)
+			}
+			id := dequeueJob(t, e.queue, rbID, tag)
+			if _, err := e.queue.MarkTerminal(store.TerminalUpdate{ID: id, Status: "succeeded", ArtifactSHA256: "sha-" + tag}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rb := func(target string) map[string]string {
+			return map[string]string{"target": target, "reason": "the new release crashes"}
+		}
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("previous"), status: 202})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("v1.0.0"), status: 409}) // already queued
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("v9.9.9"), status: 400, invalid: true})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: map[string]string{"target": "previous"}, status: 400, invalid: true})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/nope/rollback", body: rb("previous"), status: 404})
+		e.do(contractCall{op: "rollbackApp", method: "POST", path: "/admin/api/v1/apps/" + rbID + "/rollback", body: rb("previous"), noCookie: true, status: 401})
+	})
+
+	// 003 T083 (applyAppConfig): dry run (200 diff), queued (202), strict body (400), 404, 401.
+	t.Run("config-apply", func(t *testing.T) {
+		_, body := e.do(contractCall{op: "createApp", method: "POST", path: "/admin/api/v1/apps", status: 201, body: map[string]any{
+			"name": "cfg-app", "binaryPath": "/opt/cfg/app", "serviceName": "cfg.service",
+			"githubRepo": "owner/cfg", "artifactName": "cfg-linux", "webhookSecret": strings.Repeat("c", 32),
+		}})
+		cfgID := jsonField(t, body, "app", "id")
+		path := "/admin/api/v1/apps/" + cfgID + "/config/apply"
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path + "?dryRun=true", body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, status: 200})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path, body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, status: 202})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path, body: map[string]any{"shell": "x"}, status: 400, invalid: true})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: "/admin/api/v1/apps/nope/config/apply", body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, status: 404})
+		e.do(contractCall{op: "applyAppConfig", method: "POST", path: path, body: map[string]any{"envSet": map[string]string{"MODE": "new"}}, noCookie: true, status: 401})
+	})
+
+	// 003 T090 (diagnoseApp, submitFeedback).
+	t.Run("diagnose-feedback", func(t *testing.T) {
+		_, body := e.do(contractCall{op: "createApp", method: "POST", path: "/admin/api/v1/apps", status: 201, body: map[string]any{
+			"name": "dg-app", "binaryPath": "/opt/dg/app", "serviceName": "dg.service",
+			"githubRepo": "owner/dg", "artifactName": "dg-linux", "webhookSecret": strings.Repeat("d", 32),
+		}})
+		dgID := jsonField(t, body, "app", "id")
+		diag := "/admin/api/v1/apps/" + dgID + "/diagnose"
+		e.do(contractCall{op: "diagnoseApp", method: "GET", path: diag, status: 404}) // no failed deploy yet
+		if err := e.queue.Enqueue(dgID, "v1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		id := dequeueJob(t, e.queue, dgID, "v1.0.0")
+		if _, err := e.queue.MarkTerminal(store.TerminalUpdate{ID: id, Status: "failed", FailureCode: "artifact_arch_mismatch", ErrorMsg: "wrong architecture"}); err != nil {
+			t.Fatal(err)
+		}
+		e.do(contractCall{op: "diagnoseApp", method: "GET", path: diag, status: 200})
+		e.do(contractCall{op: "diagnoseApp", method: "GET", path: diag + "?jobId=" + id, status: 200})
+		e.do(contractCall{op: "diagnoseApp", method: "GET", path: diag + "?jobId=nope", status: 404})
+		e.do(contractCall{op: "diagnoseApp", method: "GET", path: "/admin/api/v1/apps/nope/diagnose", status: 404})
+		e.do(contractCall{op: "diagnoseApp", method: "GET", path: diag, noCookie: true, status: 401})
+
+		e.do(contractCall{op: "submitFeedback", method: "POST", path: "/admin/api/v1/feedback", body: map[string]any{"text": "the log is too long", "requestId": "fb-1"}, status: 201})
+		e.do(contractCall{op: "submitFeedback", method: "POST", path: "/admin/api/v1/feedback", body: map[string]any{"text": "the log is too long", "requestId": "fb-1"}, status: 200})
+		e.do(contractCall{op: "submitFeedback", method: "POST", path: "/admin/api/v1/feedback", body: map[string]any{"text": ""}, status: 400, invalid: true})
+		e.do(contractCall{op: "submitFeedback", method: "POST", path: "/admin/api/v1/feedback", body: map[string]any{"text": "x"}, noCookie: true, status: 401})
 	})
 
 	t.Run("releases", func(t *testing.T) {

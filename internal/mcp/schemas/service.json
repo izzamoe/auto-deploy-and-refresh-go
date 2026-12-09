@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "app": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "App name (preferred) or appId."
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "status",
+        "start",
+        "restart"
+      ],
+      "description": "stop is not here: propose service.stop."
+    }
+  },
+  "required": [
+    "app",
+    "action"
+  ]
+}

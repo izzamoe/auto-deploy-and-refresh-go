@@ -1,0 +1,13 @@
+{
+  "appId": "app1",
+  "appName": "alpha",
+  "createdAt": "2026-01-02T03:04:05Z",
+  "failureCode": "health_timeout",
+  "hint": "the hint",
+  "jobId": "j1",
+  "rolledBack": true,
+  "status": "failed",
+  "tag": "v1.0.0",
+  "terminal": true,
+  "trigger": "manual_deploy"
+}

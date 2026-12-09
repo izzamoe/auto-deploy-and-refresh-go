@@ -1,0 +1,19 @@
+{
+  "name": "object-keys-sorted",
+  "input": {
+    "b": 1,
+    "a": {
+      "z": true,
+      "y": null,
+      "x": [
+        3,
+        2,
+        1
+      ]
+    },
+    "B": "upper sorts before lower",
+    "": "empty key"
+  },
+  "canonical": "{\"\":\"empty key\",\"B\":\"upper sorts before lower\",\"a\":{\"x\":[3,2,1],\"y\":null,\"z\":true},\"b\":1}",
+  "sha256": "b9c20d8dca37a70acb7ca3bea855d917b753150b88832f2dac95f14d9af87af5"
+}

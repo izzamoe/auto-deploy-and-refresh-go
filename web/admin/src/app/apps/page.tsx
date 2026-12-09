@@ -1,6 +1,7 @@
 "use client";
 
 import "@/i18n/id/apps";
+import "@/i18n/id/errors003"; // 003 error codes this page can show (SC-007d: not in core)
 import { useQuery } from "@tanstack/react-query";
 import { Plus, RefreshCw } from "lucide-react";
 import { IntentLink } from "@/components/common/IntentLink";

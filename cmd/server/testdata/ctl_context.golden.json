@@ -1,0 +1,17 @@
+{
+  "apps": [
+    {
+      "appId": "app1",
+      "name": "alpha"
+    }
+  ],
+  "grant": {
+    "scopes": [
+      "apps:read"
+    ]
+  },
+  "server": {
+    "goos": "linux",
+    "version": "v3.0.0"
+  }
+}

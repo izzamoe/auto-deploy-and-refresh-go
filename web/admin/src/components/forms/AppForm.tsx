@@ -203,7 +203,8 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
   // Take the loaded values ONCE; later refetches/notifications never overwrite what is typed (B54).
   useEffect(() => {
     if (envQ.data && envBase === null) {
-      const text = envVarsToText(envQ.data.envVars);
+      // A session always gets the values (003: only a scoped token sees null for a secret).
+      const text = envVarsToText(envQ.data.envVars.map((v) => ({ name: v.name, value: v.value ?? "" })));
       setEnvText(text);
       setEnvBase(normalizeEnvText(text));
     }

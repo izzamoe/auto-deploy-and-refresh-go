@@ -75,11 +75,14 @@ export function translate(locale: Locale, key: MessageKey, params?: Params): str
 }
 
 // Maps an API `code` (OpenAPI ErrorCode) to a localized message; unknown codes fall back
-// to the generic message instead of echoing server text.
+// to a generic message instead of echoing server text. 003 (SC-007d, HANDOFF §6c.3): the codes
+// added by 003 live in the `errors003` namespace that only the pages showing them import;
+// a code whose message is not loaded (or unknown) with an HTTP status still gets the honest
+// generic "the server answered with status N", never the raw key or the server's text.
 export function translateError(locale: Locale, code: string | undefined, status?: number): string {
   const key = `error.${code ?? ""}` as MessageKey;
-  if (code && key in (DICTIONARIES[locale] ?? DICTIONARIES.id ?? {})) return translate(locale, key);
-  if (status !== undefined && status >= 400 && !code) return translate(locale, "error.http", { status });
+  if (code && (key in (DICTIONARIES[locale] ?? {}) || key in (DICTIONARIES.id ?? {}))) return translate(locale, key);
+  if (status !== undefined && status >= 400) return translate(locale, "error.http", { status });
   return translate(locale, "error.unknown");
 }
 

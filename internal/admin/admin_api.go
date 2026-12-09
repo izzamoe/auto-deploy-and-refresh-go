@@ -1,7 +1,10 @@
 package admin
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strconv"
@@ -14,6 +17,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/events"
 	"github.com/izzamoe/auto-deploy/internal/httpx"
+	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
 	"github.com/izzamoe/auto-deploy/internal/store"
 
@@ -25,12 +29,31 @@ import (
 type AdminAPIHandler struct {
 	store   *store.AppStore
 	queue   *store.DeployQueue
+	deploy  *ops.Deploy // 003 R-ARCH1: the enqueue rules live in internal/ops
 	tracker *progress.ProgressTracker
 	cancel  *cancel.CancelService
 	// now is the clock of /stats; tests freeze it.
 	now func() time.Time
+	// secrets redacts job logs and errorMsg (003 FR-016); nil = patterns only.
+	secrets SecretSource
+	idem    httpx.IdempotencyStore // nil: Idempotency-Key is ignored
+	// preflight answers POST /apps/{id}/deploy?dryRun=true; nil: 501.
+	preflight *ops.Preflight
+	// rollback answers POST /apps/{id}/rollback; nil: 501.
+	rollback *ops.Rollback
+	// configApply answers POST /apps/{id}/config/apply; nil: 501.
+	configApply *ops.ConfigApply
+	// feedback answers POST /feedback and diagnose answers GET /apps/{id}/diagnose; nil: 501.
+	feedback *store.FeedbackStore
+	diagnose *ops.Diagnose
 	eventPublisher
 }
+
+// SetSecretSource gives the handler the secret values to redact from what it shows.
+func (h *AdminAPIHandler) SetSecretSource(src SecretSource) { h.secrets = src }
+
+// SetIdempotencyStore enables Idempotency-Key on the manual deploy (003 FR-029a).
+func (h *AdminAPIHandler) SetIdempotencyStore(st httpx.IdempotencyStore) { h.idem = st }
 
 // eventPublisher gives a handler the protocol-3 publisher (plan.md section 4). Handlers
 // publish only after their change is committed; without a publisher nothing is sent.
@@ -62,7 +85,7 @@ func (p *eventPublisher) refreshService(appID string) {
 }
 
 func NewAdminAPIHandler(store *store.AppStore, queue *store.DeployQueue, tracker *progress.ProgressTracker, cancel *cancel.CancelService) *AdminAPIHandler {
-	return &AdminAPIHandler{store: store, queue: queue, tracker: tracker, cancel: cancel, now: time.Now}
+	return &AdminAPIHandler{store: store, queue: queue, deploy: ops.NewDeploy(store, queue), tracker: tracker, cancel: cancel, now: time.Now}
 }
 
 // adminAPIErrorResponse is the one error envelope of the admin API (FR-021):
@@ -92,6 +115,14 @@ type adminAPIAppRequest struct {
 	Hardening     *bool   `json:"hardening"`
 	HealthURL     *string `json:"healthUrl"`
 	RequireDigest *bool   `json:"requireDigest"`
+	// Phase-3 health policy (FR-053): absent keeps the stored value (update) or takes
+	// the default (create: 30 s startup, no soak).
+	StartupTimeoutSec *int `json:"startupTimeoutSec"`
+	SoakSec           *int `json:"soakSec"`
+	// Staging pair (FR-057): absent keeps the stored value (update) or takes the default
+	// (create: none). An empty stagingAppId clears the pair.
+	StagingAppID       *string `json:"stagingAppId"`
+	RequireStagingPass *bool   `json:"requireStagingPass"`
 	// EnvVars and Args are accepted by create only (FR-028): the app, its env and its
 	// args are written in one transaction. update ignores them (own endpoints).
 	EnvVars []adminAPIEnvVarRequest `json:"envVars"`
@@ -131,6 +162,10 @@ type adminAPIAppResponse struct {
 	Hardening            bool                      `json:"hardening"`
 	HealthURL            string                    `json:"healthUrl"`
 	RequireDigest        bool                      `json:"requireDigest"`
+	StartupTimeoutSec    int                       `json:"startupTimeoutSec"`
+	SoakSec              int                       `json:"soakSec"`
+	StagingAppID         string                    `json:"stagingAppId"`
+	RequireStagingPass   bool                      `json:"requireStagingPass"`
 	CreatedAt            time.Time                 `json:"createdAt"`
 	UpdatedAt            time.Time                 `json:"updatedAt"`
 	LastDeployTag        string                    `json:"lastDeployTag,omitempty"`
@@ -224,6 +259,30 @@ func (h *AdminAPIHandler) getAppOr404(c *app.RequestContext, id string) (*store.
 	return found, true
 }
 
+// scopedAppFilter returns the app ids a request may see in a list: nil for a session,
+// a legacy_full token or a scoped token of every app ("*"); otherwise the token's app
+// ids (003 FR-004).
+func scopedAppFilter(c *app.RequestContext) []string {
+	p, ok := auth.PrincipalFrom(c)
+	if !ok || p.AllApps() {
+		return nil
+	}
+	ids := make([]string, 0, len(p.AppIDs))
+	for _, id := range p.AppIDs {
+		if id != "*" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// principalAllowsApp reports whether the request's principal may see app id; a scoped
+// token gets "not found" for any other app, exactly like for an app that does not exist.
+func principalAllowsApp(c *app.RequestContext, id string) bool {
+	p, ok := auth.PrincipalFrom(c)
+	return !ok || p.AllowsApp(id)
+}
+
 func isAdminAPINotFoundError(err error) bool {
 	return err != nil && strings.Contains(strings.ToLower(err.Error()), "not found")
 }
@@ -299,8 +358,58 @@ func validateAdminAPIAppSettings(body adminAPIAppRequest, provider string) []htt
 			errs = append(errs, httpx.FieldError{Field: "healthUrl", Message: "Health URL " + err.Error()})
 		}
 	}
+	if body.StartupTimeoutSec != nil {
+		if v := *body.StartupTimeoutSec; v < store.MinStartupTimeoutSec || v > store.MaxStartupTimeoutSec {
+			errs = append(errs, httpx.FieldError{Field: "startupTimeoutSec", Code: httpx.CodeValidationFailed,
+				Message: "Startup timeout must be " + strconv.Itoa(store.MinStartupTimeoutSec) + ".." + strconv.Itoa(store.MaxStartupTimeoutSec) + " seconds"})
+		}
+	}
+	if body.SoakSec != nil {
+		if v := *body.SoakSec; v < 0 || v > store.MaxSoakSec {
+			errs = append(errs, httpx.FieldError{Field: "soakSec", Code: httpx.CodeValidationFailed,
+				Message: "Soak must be 0.." + strconv.Itoa(store.MaxSoakSec) + " seconds"})
+		}
+	}
 	return errs
 }
+
+// policyFrom merges the request over base (update) or the defaults (create).
+func policyFrom(body adminAPIAppRequest, base store.AppPolicy) store.AppPolicy {
+	if body.StartupTimeoutSec != nil {
+		base.StartupTimeoutSec = *body.StartupTimeoutSec
+	}
+	if body.SoakSec != nil {
+		base.SoakSec = *body.SoakSec
+	}
+	if body.StagingAppID != nil {
+		base.StagingAppID = *body.StagingAppID
+	}
+	if body.RequireStagingPass != nil {
+		base.RequireStagingPass = *body.RequireStagingPass
+	}
+	return base
+}
+
+// stagingPairErrors checks the staging pair of appID (appID is "" for an app being created) in
+// the policy the request would leave: a staging app is another existing app that has none of
+// its own, and requireStagingPass needs one (FR-057). It only looks when the request mentions
+// the pair, so an update of something else never fails on a pair stored earlier.
+func (h *AdminAPIHandler) stagingPairErrors(appID string, body adminAPIAppRequest, pol store.AppPolicy) []httpx.FieldError {
+	if body.StagingAppID == nil && body.RequireStagingPass == nil {
+		return nil
+	}
+	if pol.RequireStagingPass && pol.StagingAppID == "" {
+		return []httpx.FieldError{{Field: "requireStagingPass", Code: httpx.CodeValidationFailed, Message: "requireStagingPass needs a stagingAppId"}}
+	}
+	if err := h.store.CheckStagingPair(appID, pol.StagingAppID); err != nil {
+		return []httpx.FieldError{{Field: "stagingAppId", Code: httpx.CodeValidationFailed,
+			Message: "The staging app must be another existing app that has no staging app itself"}}
+	}
+	return nil
+}
+
+// defaultPolicy is the policy of a new app: the v1.18.0 behavior (30 s gate, no soak).
+var defaultPolicy = store.AppPolicy{StartupTimeoutSec: 30}
 
 // settingsFrom merges the request over base (update) or the defaults (create).
 func settingsFrom(body adminAPIAppRequest, base store.AppSettings) store.AppSettings {
@@ -394,20 +503,24 @@ func appWithLastDeployResponse(app store.AppWithLastDeploy) adminAPIAppResponse 
 
 func appResponse(app store.App) adminAPIAppResponse {
 	return adminAPIAppResponse{
-		ID:            app.ID,
-		Name:          app.Name,
-		BinaryPath:    app.BinaryPath,
-		ServiceName:   app.ServiceName,
-		GithubRepo:    app.GithubRepo,
-		ArtifactName:  app.ArtifactName,
-		Provider:      store.NormalizeProvider(app.Provider),
-		Enabled:       app.Enabled,
-		RunAsUser:     app.RunAsUser,
-		Hardening:     app.Hardening,
-		HealthURL:     app.HealthURL,
-		RequireDigest: app.RequireDigest,
-		CreatedAt:     app.CreatedAt,
-		UpdatedAt:     app.UpdatedAt,
+		ID:                 app.ID,
+		Name:               app.Name,
+		BinaryPath:         app.BinaryPath,
+		ServiceName:        app.ServiceName,
+		GithubRepo:         app.GithubRepo,
+		ArtifactName:       app.ArtifactName,
+		Provider:           store.NormalizeProvider(app.Provider),
+		Enabled:            app.Enabled,
+		RunAsUser:          app.RunAsUser,
+		Hardening:          app.Hardening,
+		HealthURL:          app.HealthURL,
+		RequireDigest:      app.RequireDigest,
+		StartupTimeoutSec:  app.StartupTimeoutSec,
+		SoakSec:            app.SoakSec,
+		StagingAppID:       app.StagingAppID,
+		RequireStagingPass: app.RequireStagingPass,
+		CreatedAt:          app.CreatedAt,
+		UpdatedAt:          app.UpdatedAt,
 	}
 }
 
@@ -493,6 +606,9 @@ func (h *AdminAPIHandler) ListAppsHertz(ctx context.Context, c *app.RequestConte
 
 	resp := make([]adminAPIAppResponse, 0, len(apps))
 	for i := range apps {
+		if !principalAllowsApp(c, apps[i].ID) {
+			continue // FR-004: a scoped token lists only the apps of its grant
+		}
 		if h.tracker != nil {
 			if snapshot, ok := activeSnapshotForApp(h.tracker, apps[i]); ok {
 				apps[i].LiveProgress = snapshot
@@ -522,6 +638,7 @@ func (h *AdminAPIHandler) CreateAppHertz(ctx context.Context, c *app.RequestCont
 	errs := validateAdminAPIAppRequest(body, false, provider)
 	errs = append(errs, validateAdminAPIAppConfig(body)...)
 	errs = append(errs, validateAdminAPIAppSettings(body, provider)...)
+	errs = append(errs, h.stagingPairErrors("", body, policyFrom(body, defaultPolicy))...)
 	if len(errs) > 0 {
 		writeAdminAPIFieldErrorsHertz(c, errs)
 		return
@@ -548,6 +665,7 @@ func (h *AdminAPIHandler) CreateAppHertz(ctx context.Context, c *app.RequestCont
 		Provider: provider,
 		EnvVars:  envVars, Args: body.Args,
 		Settings: createSettings(body, provider),
+		Policy:   createPolicy(body),
 	})
 	if err != nil {
 		switch {
@@ -567,6 +685,12 @@ func (h *AdminAPIHandler) CreateAppHertz(ctx context.Context, c *app.RequestCont
 	auth.AuditRequest(c, auth.EventAppCreated, "", "appId", app.ID, "name", app.Name, "serviceName", app.ServiceName)
 	h.publishAppUpserted(c, *app, events.StatsChanged(events.ReasonApp))
 	c.JSON(consts.StatusCreated, map[string]any{"status": "created", "app": appResponse(*app), "webhookSecret": secret})
+}
+
+// createPolicy is the deploy policy of a new app: the request over the defaults.
+func createPolicy(body adminAPIAppRequest) *store.AppPolicy {
+	p := policyFrom(body, defaultPolicy)
+	return &p
 }
 
 // createSettings are the settings of a new app: the request over the defaults.
@@ -635,8 +759,10 @@ func (h *AdminAPIHandler) UpdateAppHertz(ctx context.Context, c *app.RequestCont
 	if body.Provider != "" {
 		provider = body.Provider
 	}
+	currentPolicy := store.AppPolicy{StartupTimeoutSec: app.StartupTimeoutSec, SoakSec: app.SoakSec, StagingAppID: app.StagingAppID, RequireStagingPass: app.RequireStagingPass}
 	errs := validateAdminAPIAppRequest(body, false, provider)
 	errs = append(errs, validateAdminAPIAppSettings(body, provider)...)
+	errs = append(errs, h.stagingPairErrors(id, body, policyFrom(body, currentPolicy))...)
 	if len(errs) > 0 {
 		writeAdminAPIFieldErrorsHertz(c, errs)
 		return
@@ -670,15 +796,50 @@ func (h *AdminAPIHandler) UpdateAppHertz(ctx context.Context, c *app.RequestCont
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Internal error updating app")
 		return
 	}
+	if body.StartupTimeoutSec != nil || body.SoakSec != nil || body.StagingAppID != nil || body.RequireStagingPass != nil {
+		if err := h.store.UpdatePolicy(id, policyFrom(body, currentPolicy)); err != nil {
+			logHandlerError(c, "update app policy failed", err)
+			writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Internal error updating app")
+			return
+		}
+	}
 
 	updated, err := h.store.Get(id)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load updated app")
 		return
 	}
-	auth.AuditRequest(c, auth.EventAppUpdated, "", "appId", id)
+	auth.AuditRequest(c, auth.EventAppUpdated, "", "appId", id, "fields", changedAppFields(app, updated))
 	h.publishAppUpserted(c, *updated)
 	c.JSON(consts.StatusOK, map[string]any{"status": "updated", "app": appResponse(*updated)})
+}
+
+// changedAppFields lists the names (never the values) of the app fields an update changed,
+// for the app.updated audit row (003 FR-018).
+func changedAppFields(before, after *store.App) string {
+	var out []string
+	add := func(name string, changed bool) {
+		if changed {
+			out = append(out, name)
+		}
+	}
+	add("name", before.Name != after.Name)
+	add("binaryPath", before.BinaryPath != after.BinaryPath)
+	add("serviceName", before.ServiceName != after.ServiceName)
+	add("githubRepo", before.GithubRepo != after.GithubRepo)
+	add("provider", store.NormalizeProvider(before.Provider) != store.NormalizeProvider(after.Provider))
+	add("artifactName", before.ArtifactName != after.ArtifactName)
+	add("enabled", before.Enabled != after.Enabled)
+	add("webhookSecret", before.WebhookSecretHash != after.WebhookSecretHash)
+	add("runAsUser", before.RunAsUser != after.RunAsUser)
+	add("hardening", before.Hardening != after.Hardening)
+	add("healthUrl", before.HealthURL != after.HealthURL)
+	add("requireDigest", before.RequireDigest != after.RequireDigest)
+	add("startupTimeoutSec", before.StartupTimeoutSec != after.StartupTimeoutSec)
+	add("soakSec", before.SoakSec != after.SoakSec)
+	add("stagingAppId", before.StagingAppID != after.StagingAppID)
+	add("requireStagingPass", before.RequireStagingPass != after.RequireStagingPass)
+	return strings.Join(out, ",")
 }
 
 // DeleteAppHertz removes the app with its env vars, args and jobs in ONE
@@ -704,6 +865,7 @@ func (h *AdminAPIHandler) DeleteAppHertz(ctx context.Context, c *app.RequestCont
 		}
 	}
 
+	auth.AuditAttempt(c, auth.EventAppDeleted, "removeUnitFile", removeUnitFile) // FR-018: before the change
 	if err := h.store.Delete(id); err != nil {
 		if errors.Is(err, store.ErrActiveDeployExists) {
 			writeAdminAPIErrorHertz(c, consts.StatusConflict, "Cannot delete app with active deploy")
@@ -760,6 +922,13 @@ func (h *AdminAPIHandler) ToggleAppHertz(ctx context.Context, c *app.RequestCont
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to update app status")
 		return
 	}
+	if !enabled {
+		// 003 NC-20 (FR-062): the app's pending jobs end canceled/app_disabled now (the
+		// scheduler would also end them on its next pass).
+		if _, err := h.queue.CancelPendingOfDisabledApp(id); err != nil {
+			logHandlerError(c, "end pending jobs of a disabled app failed", err)
+		}
+	}
 	updated, err := h.store.Get(id)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load updated app")
@@ -769,18 +938,92 @@ func (h *AdminAPIHandler) ToggleAppHertz(ctx context.Context, c *app.RequestCont
 	c.JSON(consts.StatusOK, map[string]any{"status": "updated", "app": appResponse(*updated)})
 }
 
+// SetPreflight enables POST /apps/{id}/deploy?dryRun=true (003 I, FR-047).
+func (h *AdminAPIHandler) SetPreflight(p *ops.Preflight) { h.preflight = p }
+
 func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.RequestContext) {
 	if !requireAdminAPIJSONRequestHertz(c) {
 		return
 	}
+	switch string(c.Query("dryRun")) {
+	case "", "false":
+	case "true":
+		// A dry run changes nothing, so Idempotency-Key does not apply to it.
+		h.preflightDeploy(ctx, c)
+		return
+	default:
+		writeError(c, consts.StatusBadRequest, httpx.CodeValidationFailed, "Validation failed",
+			httpx.FieldError{Field: "dryRun", Code: httpx.CodeValidationFailed, Message: "dryRun must be true or false"})
+		return
+	}
+	key, ok := httpx.IdempotencyKey(c)
+	if !ok {
+		writeError(c, consts.StatusBadRequest, httpx.CodeValidationFailed, "Validation failed",
+			httpx.FieldError{Field: httpx.IdempotencyHeader, Code: httpx.CodeValidationFailed, Message: "Idempotency-Key must be 1-128 characters of A-Z a-z 0-9 . _ : -"})
+		return
+	}
+	if key != "" && h.idem != nil {
+		// 003 FR-029a: per credential (session user or API token).
+		httpx.RunIdempotent(c, h.idem, idempotencyScope(c), key, "POST /admin/api/v1/apps/:id/deploy",
+			func(status int, code, msg string, retryable bool) {
+				httpx.WriteErrorWith(c, status, code, msg, httpx.ErrorExtras{Retryable: &retryable})
+			},
+			func() { h.manualDeploy(c) })
+		return
+	}
+	h.manualDeploy(c)
+}
 
+// preflightDeploy answers whether a deploy of the tag would pass (200, ok=false when it would
+// not) and queues nothing. It is audited as deploy.preflight.
+func (h *AdminAPIHandler) preflightDeploy(ctx context.Context, c *app.RequestContext) {
+	auth.SetAuditEvent(c, auth.EventDeployPreflight)
+	if h.preflight == nil {
+		writeAdminAPIErrorHertz(c, consts.StatusNotImplemented, "Preflight is not available")
+		return
+	}
+	id := c.Param("id")
+	if _, ok := h.getAppOr404(c, id); !ok {
+		return
+	}
+	// Strict: a dry run is a new contract, so an unknown field is a mistake of the caller.
+	var body adminAPIDeployRequest
+	dec := json.NewDecoder(bytes.NewReader(c.Request.Body()))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil {
+		writeError(c, consts.StatusBadRequest, httpx.CodeInvalidJSON, "Invalid JSON body")
+		return
+	}
+	res, err := h.preflight.Run(ctx, id, body.Tag)
+	if err != nil {
+		h.writeDeployError(c, err, "", "", "preflight failed", "Failed to run the preflight")
+		return
+	}
+	auth.AuditRequest(c, auth.EventDeployPreflight, "", "appId", id, "tag", body.Tag, "ok", res.OK)
+	c.JSON(consts.StatusOK, res)
+}
+
+// idempotencyScope is the credential namespace of Idempotency-Key.
+func idempotencyScope(c *app.RequestContext) string {
+	if p, ok := auth.PrincipalFrom(c); ok {
+		if p.Kind == auth.KindToken {
+			return "token:" + p.TokenID
+		}
+		return "session:" + p.UserID
+	}
+	return "anonymous"
+}
+
+func (h *AdminAPIHandler) manualDeploy(c *app.RequestContext) {
 	id := c.Param("id")
 	app, ok := h.getAppOr404(c, id)
 	if !ok {
 		return
 	}
+	// A disabled app is refused before the body is read (v1.18.0 order); ops.Deploy
+	// enforces the same rule for the other callers (CLI, MCP).
 	if !app.Enabled {
-		writeAdminAPIErrorHertz(c, consts.StatusBadRequest, "Cannot deploy disabled app")
+		h.writeDeployError(c, ops.ErrAppDisabled, "Cannot deploy disabled app", "", "", "")
 		return
 	}
 
@@ -788,33 +1031,68 @@ func (h *AdminAPIHandler) ManualDeployAppHertz(ctx context.Context, c *app.Reque
 	if !decodeAdminAPIJSONHertz(c, &body) {
 		return
 	}
-	if body.Tag == "" {
-		writeAdminAPIValidationErrorHertz(c, []string{"Tag is required"})
+
+	jobID, err := h.deploy.Manual(id, body.Tag)
+	if err != nil {
+		h.writeDeployError(c, err, "Cannot deploy disabled app", "Deploy already queued for this tag", "queue manual deploy failed", "Failed to queue deploy")
 		return
 	}
 
-	if err := h.queue.EnqueueManual(id, body.Tag); err != nil {
-		if errors.Is(err, store.ErrInvalidTag) {
-			// B15: a malformed tag is the caller's mistake (400 invalid_tag), never a 500,
-			// and the validation detail is not echoed back.
-			writeError(c, consts.StatusBadRequest, httpx.CodeInvalidTag, "Invalid tag")
-			return
-		}
-		if errors.Is(err, store.ErrDuplicate) {
-			writeAdminAPIErrorHertz(c, consts.StatusConflict, "Deploy already queued for this tag")
-			return
-		}
-		if errors.Is(err, store.ErrQueueFull) {
-			writeAdminAPIErrorHertz(c, consts.StatusServiceUnavailable, "Queue is full")
-			return
-		}
-		logHandlerError(c, "queue manual deploy failed", err)
-		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to queue deploy")
-		return
-	}
+	auth.AuditRequest(c, auth.EventDeployManual, "", "appId", c.Param("id"), "tag", body.Tag, "jobId", jobID)
+	// 003 FR-023: the 202 names the job and where to read / wait for it (additive).
+	c.JSON(consts.StatusAccepted, map[string]string{
+		"status":    "queued",
+		"tag":       body.Tag,
+		"jobId":     jobID,
+		"statusUrl": adminJobURL(jobID),
+		"waitUrl":   adminJobURL(jobID) + "/wait",
+	})
+}
 
-	auth.AuditRequest(c, auth.EventDeployManual, "", "appId", c.Param("id"), "tag", body.Tag)
-	c.JSON(consts.StatusAccepted, map[string]string{"status": "queued", "tag": body.Tag})
+// writeDeployError maps the failure of an enqueue (ops.Deploy) to its HTTP answer.
+func (h *AdminAPIHandler) writeDeployError(c *app.RequestContext, err error, disabledMsg, duplicateMsg, logMsg, failMsg string) {
+	var ve *ops.ValidationError
+	switch {
+	case errors.Is(err, ops.ErrNotFound):
+		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "App not found")
+	case errors.Is(err, ops.ErrAppDisabled):
+		writeAdminAPIErrorHertz(c, consts.StatusBadRequest, disabledMsg)
+	case errors.As(err, &ve):
+		msgs := make([]string, 0, len(ve.Fields))
+		for _, f := range ve.Fields {
+			msgs = append(msgs, f.Message)
+		}
+		writeAdminAPIValidationErrorHertz(c, msgs)
+	case errors.Is(err, store.ErrInvalidTag):
+		// B15: a malformed tag is the caller's mistake (400 invalid_tag), never a 500,
+		// and the validation detail is not echoed back.
+		writeError(c, consts.StatusBadRequest, httpx.CodeInvalidTag, "Invalid tag")
+	case errors.Is(err, ops.ErrStagingNotPassed):
+		// 003 FR-057: the app requires the pass of its staging app for this tag.
+		writeError(c, consts.StatusConflict, httpx.CodeStagingNotPassed, "This tag has not passed on the staging app")
+	case errors.Is(err, store.ErrDuplicate):
+		writeDuplicateJob(c, err, duplicateMsg)
+	case errors.Is(err, store.ErrQueueFull):
+		// 003 NC-21: a retry obeys the per-app pending quota like any enqueue.
+		writeAdminAPIErrorHertz(c, consts.StatusServiceUnavailable, "Queue is full")
+	default:
+		logHandlerError(c, logMsg, err)
+		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, failMsg)
+	}
+}
+
+// adminJobURL is the admin API path of one job (GET /admin/api/v1/jobs/{jobId}).
+func adminJobURL(jobID string) string { return "/admin/api/v1/jobs/" + jobID }
+
+// writeDuplicateJob answers 409 duplicate; a *store.DuplicateError adds the job already
+// pending or running for the tag as activeJobId (003 FR-023, FR-029b).
+func writeDuplicateJob(c *app.RequestContext, err error, msg string) {
+	var dup *store.DuplicateError
+	x := httpx.ErrorExtras{}
+	if errors.As(err, &dup) {
+		x.ActiveJobID = dup.ActiveJobID
+	}
+	httpx.WriteErrorWith(c, consts.StatusConflict, httpx.CodeDuplicate, msg, x)
 }
 
 // historyPageDefaults bound the page size the history endpoint will serve.
@@ -846,6 +1124,10 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 	page, pageSize, offset := parseHistoryPaging(c)
 
 	if appID := c.Query("appId"); appID != "" {
+		if !principalAllowsApp(c, appID) {
+			writeAdminAPIErrorHertz(c, consts.StatusNotFound, "App not found")
+			return
+		}
 		app, ok := h.getAppOr404(c, appID)
 		if !ok {
 			return
@@ -860,9 +1142,11 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 			writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to list history")
 			return
 		}
+		history := h.jobResponses(app, jobs)
+		redactJobs(h.secrets, history)
 		c.JSON(consts.StatusOK, map[string]any{
 			"app":      appResponse(*app),
-			"history":  h.jobResponses(app, jobs),
+			"history":  history,
 			"total":    total,
 			"page":     page,
 			"pageSize": pageSize,
@@ -880,12 +1164,13 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 		appsByID[apps[i].ID] = &apps[i]
 	}
 
-	total, err := h.queue.CountAllHistory()
+	visible := scopedAppFilter(c) // nil: every app
+	total, err := h.queue.CountHistoryForApps(visible)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to list history")
 		return
 	}
-	jobs, err := h.queue.ListAllHistoryPaged(pageSize, offset)
+	jobs, err := h.queue.ListHistoryPagedForApps(visible, pageSize, offset)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to list history")
 		return
@@ -894,6 +1179,7 @@ func (h *AdminAPIHandler) ListHistoryHertz(ctx context.Context, c *app.RequestCo
 	for _, job := range jobs {
 		history = append(history, jobResponse(appsByID[job.AppID], job, h.tracker))
 	}
+	redactJobs(h.secrets, history)
 	c.JSON(consts.StatusOK, map[string]any{
 		"history":  history,
 		"total":    total,
@@ -908,32 +1194,17 @@ func (h *AdminAPIHandler) RetryHistoryJobHertz(ctx context.Context, c *app.Reque
 	}
 
 	jobID := c.Param("id")
-	job, err := h.queue.GetJob(jobID)
+	appID, retryJobID, err := h.deploy.Retry(jobID)
 	if err != nil {
-		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
-		return
-	}
-	app, ok := h.getAppOr404(c, job.AppID)
-	if !ok {
-		return
-	}
-	if !app.Enabled {
-		writeAdminAPIErrorHertz(c, consts.StatusBadRequest, "Cannot retry disabled app")
-		return
-	}
-
-	retryJobID, err := h.queue.CreateRetryJob(jobID, app.ID, job.Tag)
-	if err != nil {
-		if errors.Is(err, store.ErrDuplicate) {
-			writeAdminAPIErrorHertz(c, consts.StatusConflict, "Deploy already pending for this tag")
+		if errors.Is(err, ops.ErrNotFound) && appID == "" {
+			writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
 			return
 		}
-		logHandlerError(c, "create retry job failed", err)
-		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to create retry job")
+		h.writeDeployError(c, err, "Cannot retry disabled app", "Deploy already pending for this tag", "create retry job failed", "Failed to create retry job")
 		return
 	}
 
-	auth.AuditRequest(c, auth.EventDeployManual, "", "retryJobId", retryJobID, "retryOf", c.Param("id"))
+	auth.AuditRequest(c, auth.EventDeployRetry, "", "appId", appID, "retryJobId", retryJobID, "retryOf", c.Param("id"))
 	c.JSON(consts.StatusAccepted, map[string]string{"status": "queued", "jobId": retryJobID})
 }
 
@@ -1058,12 +1329,29 @@ func writeAdminAPIValidationErrorHertz(c *app.RequestContext, errs []string) {
 // completed (used to review why a deploy failed its health check).
 func (h *AdminAPIHandler) JobLogsHertz(ctx context.Context, c *app.RequestContext) {
 	jobID := c.Param("job_id")
+	// NC-11: the job must exist and belong to an app the principal may see (a scoped
+	// token of another app gets the same 404 as an unknown job).
+	job, err := h.queue.GetJob(jobID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
+			return
+		}
+		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load job logs")
+		return
+	}
+	if !principalAllowsApp(c, job.AppID) {
+		writeAdminAPIErrorHertz(c, consts.StatusNotFound, "Job not found")
+		return
+	}
 	logText, err := h.queue.GetJobLog(jobID)
 	if err != nil {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "Failed to load job logs")
 		return
 	}
-	c.JSON(consts.StatusOK, map[string]any{"log": logText, "truncated": store.IsTruncatedJobLog(logText)})
+	truncated := store.IsTruncatedJobLog(logText)
+	logText = redactorFor(h.secrets, job.AppID).Redact(logText) // 003 FR-016: a job log is the app's journal
+	c.JSON(consts.StatusOK, map[string]any{"log": logText, "truncated": truncated})
 }
 
 func RegisterAdminAPIRoutesHertz(h *server.Hertz, handler *AdminAPIHandler, auth app.HandlerFunc) {
@@ -1077,6 +1365,10 @@ func RegisterAdminAPIRoutesHertz(h *server.Hertz, handler *AdminAPIHandler, auth
 	api.POST("/apps/:id/toggle", handler.ToggleAppHertz)
 	api.POST("/apps/:id/webhook-secret/rotate", handler.RotateWebhookSecretHertz)
 	api.POST("/apps/:id/deploy", handler.ManualDeployAppHertz)
+	api.POST("/apps/:id/rollback", handler.RollbackAppHertz)     // 003 FR-044
+	api.POST("/apps/:id/config/apply", handler.ApplyConfigHertz) // 003 FR-049
+	api.GET("/apps/:id/diagnose", handler.DiagnoseAppHertz)      // 003 FR-040
+	api.POST("/feedback", handler.SubmitFeedbackHertz)           // 003 FR-060
 	api.GET("/history", handler.ListHistoryHertz)
 	api.POST("/history/:id/retry", handler.RetryHistoryJobHertz)
 	api.POST("/jobs/:job_id/cancel", handler.CancelJobHertz)

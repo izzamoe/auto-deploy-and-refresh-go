@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/izzamoe/auto-deploy/internal/store"
@@ -30,6 +31,7 @@ const (
 	DeployPhaseInstalling         DeployPhase = "installing"
 	DeployPhaseRestarting         DeployPhase = "restarting"
 	DeployPhaseHealthcheck        DeployPhase = "healthcheck"
+	DeployPhaseSoak               DeployPhase = "soak"
 	DeployPhaseRollback           DeployPhase = "rollback"
 	DeployPhaseRollbackComplete   DeployPhase = "rollback_complete"
 	DeployPhaseRollbackFailed     DeployPhase = "rollback_failed"
@@ -167,6 +169,7 @@ func (s *CancelService) RequestJobCancel(jobID string) (CancelJobResult, error) 
 	if s == nil || s.q == nil || s.q.DB() == nil {
 		return CancelJobResult{}, errors.New("cancel service is not initialized")
 	}
+	finishedAt := s.q.FinishedAtSQL() + s.q.CanceledPendingSQL() // before the transaction takes the only connection
 
 	tx, err := s.q.DB().Begin()
 	if err != nil {
@@ -185,14 +188,14 @@ func (s *CancelService) RequestJobCancel(jobID string) (CancelJobResult, error) 
 	result := CancelJobResult{JobID: job.ID, AppID: job.AppID, PreviousState: job.Status, Status: job.Status}
 	switch job.Status {
 	case JobStatusPending:
-		if err := setCancelStatus(tx, job.ID, JobStatusCanceled, "canceled before dequeue"); err != nil {
+		if err := setCancelStatus(tx, job.ID, JobStatusCanceled, "canceled before dequeue", finishedAt); err != nil {
 			return CancelJobResult{}, err
 		}
 		result.Status = JobStatusCanceled
 		result.Outcome = CancelOutcomePendingCanceled
 		result.Message = "pending job canceled before dequeue"
 	case JobStatusInProgress:
-		if err := setCancelStatus(tx, job.ID, JobStatusCancelRequested, "cancel requested"); err != nil {
+		if err := setCancelStatus(tx, job.ID, JobStatusCancelRequested, "cancel requested", ""); err != nil {
 			return CancelJobResult{}, err
 		}
 		result.Status = JobStatusCancelRequested
@@ -216,6 +219,9 @@ func (s *CancelService) RequestJobCancel(jobID string) (CancelJobResult, error) 
 	// IsDuplicate; drop the queue's cached snapshot so it rebuilds.
 	s.q.InvalidateActiveJobsCache()
 	s.notifyCancel() // FR-048: running deploys react at once
+	if result.Outcome == CancelOutcomePendingCanceled {
+		s.q.NotifyJobCanceled(result.JobID) // 003 NC-17: the job ended here
+	}
 	s.publishCancelResult(result)
 	return result, nil
 }
@@ -224,6 +230,7 @@ func (s *CancelService) RequestAppCancel(appID string) (CancelAppResult, error) 
 	if s == nil || s.q == nil || s.q.DB() == nil {
 		return CancelAppResult{}, errors.New("cancel service is not initialized")
 	}
+	finishedAt := s.q.FinishedAtSQL() + s.q.CanceledPendingSQL() // before the transaction takes the only connection
 
 	tx, err := s.q.DB().Begin()
 	if err != nil {
@@ -247,7 +254,7 @@ func (s *CancelService) RequestAppCancel(appID string) (CancelAppResult, error) 
 		jobResult := CancelJobResult{JobID: job.ID, AppID: job.AppID, PreviousState: job.Status, Status: job.Status}
 		switch job.Status {
 		case JobStatusPending:
-			if err := setCancelStatus(tx, job.ID, JobStatusCanceled, "canceled before dequeue"); err != nil {
+			if err := setCancelStatus(tx, job.ID, JobStatusCanceled, "canceled before dequeue", finishedAt); err != nil {
 				return CancelAppResult{}, err
 			}
 			result.Pending++
@@ -256,7 +263,7 @@ func (s *CancelService) RequestAppCancel(appID string) (CancelAppResult, error) 
 			jobResult.Outcome = CancelOutcomePendingCanceled
 			jobResult.Message = "pending job canceled before dequeue"
 		case JobStatusInProgress:
-			if err := setCancelStatus(tx, job.ID, JobStatusCancelRequested, "cancel requested"); err != nil {
+			if err := setCancelStatus(tx, job.ID, JobStatusCancelRequested, "cancel requested", ""); err != nil {
 				return CancelAppResult{}, err
 			}
 			result.Active++
@@ -291,6 +298,9 @@ func (s *CancelService) RequestAppCancel(appID string) (CancelAppResult, error) 
 	s.q.InvalidateActiveJobsCache()
 	s.notifyCancel() // FR-048: running deploys react at once
 	for _, item := range result.Requested {
+		if item.Outcome == CancelOutcomePendingCanceled && item.Status == JobStatusCanceled {
+			s.q.NotifyJobCanceled(item.JobID) // 003 NC-17
+		}
 		s.publishCancelResult(item)
 	}
 	return result, nil
@@ -327,7 +337,7 @@ func (s *CancelService) Checkpoint(jobID string, phase DeployPhase) (CancelCheck
 
 	decision := cancelDecisionForStatus(jobID, status, phase)
 	if decision.TerminalStatus != "" && status == JobStatusCancelRequested {
-		changed, err := s.markTerminal(jobID, decision.TerminalStatus, decision.Message)
+		changed, err := s.markTerminalPhase(jobID, decision.TerminalStatus, decision.Message, phase)
 		if err != nil {
 			return CancelCheckpointDecision{}, err
 		}
@@ -383,8 +393,14 @@ func (s *CancelService) publishJobStatus(appID, jobID, previousStatus, status, m
 // markTerminal ends a cancel_requested job; changed reports whether the row was still
 // cancel_requested (and is now terminal).
 func (s *CancelService) markTerminal(jobID, status, message string) (changed bool, err error) {
+	return s.markTerminalPhase(jobID, status, message, "")
+}
+
+// markTerminalPhase is markTerminal at the cancel checkpoint phase (it decides the
+// failure code, 003 FR-029).
+func (s *CancelService) markTerminalPhase(jobID, status, message string, phase DeployPhase) (changed bool, err error) {
 	res, err := s.q.DB().Exec(
-		`UPDATE deploy_jobs SET status = ?, error_msg = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'cancel_requested'`,
+		`UPDATE deploy_jobs SET status = ?, error_msg = ?, updated_at = CURRENT_TIMESTAMP`+s.q.FinishedAtSQL()+` WHERE id = ? AND status = 'cancel_requested'`,
 		status, message, jobID,
 	)
 	s.q.InvalidateActiveJobsCache()
@@ -393,7 +409,44 @@ func (s *CancelService) markTerminal(jobID, status, message string) (changed boo
 		return false, err
 	}
 	n, err := res.RowsAffected()
+	if n > 0 {
+		// 003 FR-029: the job's failure code (and end phase) before anyone is told.
+		code, end := cancelOutcome(phase)
+		if oerr := s.q.SetJobOutcome(jobID, code, end, false); oerr != nil {
+			slog.Error("cancel: write job outcome failed", "job_id", jobID, "err", oerr)
+		}
+		s.q.NotifyJobCanceled(jobID) // 003 NC-17: waiters learn that the job ended
+	}
 	return n > 0, err
+}
+
+// cancelOutcome is the failure code (contracts/failure-codes.md) and end phase of a job a
+// cancel checkpoint ends: a clean stop is canceled; a failed temp cleanup is
+// install_failed; a rollback that failed or had no backup is rollback_failed /
+// rollback_unavailable.
+func cancelOutcome(phase DeployPhase) (code, phaseAtEnd string) {
+	switch phase {
+	case DeployPhaseCleanupFailed:
+		return "install_failed", ""
+	case DeployPhaseRollbackFailed:
+		return "rollback_failed", "rollback"
+	case DeployPhaseSystemInconsistent:
+		return "rollback_unavailable", "rollback"
+	case DeployPhasePending:
+		return "canceled", "queued"
+	}
+	return "canceled", ""
+}
+
+// MarkRolledBack records that a cancel put the previous binary back after the new one was
+// installed (003 NC-19): call it before the checkpoint that ends the job.
+func (s *CancelService) MarkRolledBack(jobID string) {
+	if s == nil || s.q == nil {
+		return
+	}
+	if err := s.q.MarkRolledBack(jobID); err != nil {
+		slog.Error("cancel: mark rolled back failed", "job_id", jobID, "err", err)
+	}
 }
 
 func cancelDecisionForStatus(jobID, status string, phase DeployPhase) CancelCheckpointDecision {
@@ -441,7 +494,7 @@ func cancelDecisionForStatus(jobID, status string, phase DeployPhase) CancelChec
 		decision.Action = CancelActionRestoreBackup
 		decision.RequiresRollback = true
 		decision.Message = "restore backup before canceling"
-	case DeployPhaseInstalling, DeployPhaseRestarting, DeployPhaseHealthcheck, DeployPhaseRollback:
+	case DeployPhaseInstalling, DeployPhaseRestarting, DeployPhaseHealthcheck, DeployPhaseSoak, DeployPhaseRollback:
 		decision.Action = CancelActionRollbackCleanup
 		decision.RequiresRollback = true
 		decision.RequiresCleanup = true
@@ -470,9 +523,11 @@ func getJobForCancel(tx *sql.Tx, jobID string) (store.JobRecord, error) {
 	return job, err
 }
 
-func setCancelStatus(tx *sql.Tx, jobID, status, message string) error {
+// setCancelStatus writes a cancel status; extraSet ("", or ", finished_at = …" when the
+// job ends here, 003 FR-027) is appended to the SET list.
+func setCancelStatus(tx *sql.Tx, jobID, status, message, extraSet string) error {
 	_, err := tx.Exec(
-		`UPDATE deploy_jobs SET status = ?, error_msg = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		`UPDATE deploy_jobs SET status = ?, error_msg = ?, updated_at = CURRENT_TIMESTAMP`+extraSet+` WHERE id = ?`,
 		status, message, jobID,
 	)
 	return err

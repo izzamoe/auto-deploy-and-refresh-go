@@ -4,9 +4,13 @@
 // registers the loader of its en/<ns>.ts, which runs only when the English UI is needed.
 import type { MessageKey } from "./id";
 import { enAccount } from "./en/account";
+import { enAudit } from "./en/audit";
 import { enApps } from "./en/apps";
 import { enCore } from "./en/core";
 import { enDashboard } from "./en/dashboard";
+import { enErrors003 } from "./en/errors003";
+import { enApprovals } from "./en/approvals";
+import { enChangelog } from "./en/changelog";
 import { enForm } from "./en/form";
 import { enHistory } from "./en/history";
 import { enLogin } from "./en/login";
@@ -29,4 +33,8 @@ export const en: Record<MessageKey, string> = {
   ...enLogin,
   ...enNotifications,
   ...enPassword,
+  ...enAudit,
+  ...enErrors003,
+  ...enApprovals,
+  ...enChangelog,
 };
