@@ -85,6 +85,12 @@ var patterns = []pattern{
 	{regexp.MustCompile(`github_pat_[A-Za-z0-9_]{20,}`), "[redacted]"},
 	{regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{20,}`), "[redacted]"},
 	{regexp.MustCompile(`adt_[A-Za-z0-9_-]{20,}`), "[redacted]"},
+	// GitLab (PR #4 provider): personal/project/group (glpat-), deploy (gldt-), OAuth app
+	// (gloas-), CI job (glcbt-), trigger (glptt-), runner (glrt-), feed (glft-), incoming mail
+	// (glimt-), agent (glagent-), service account (glsoat-) and feature-flag (glffct-) tokens,
+	// and the value of the PRIVATE-TOKEN header the GitLab client sends.
+	{regexp.MustCompile(`gl(?:pat|dt|oas|cbt|ptt|rt|ft|imt|agent|soat|ffct)-[A-Za-z0-9_-]{20,}`), "[redacted]"},
+	{regexp.MustCompile(`(?i)(private-token["']?\s*[:=]\s*["']?)[^\s"'&]+`), "${1}[redacted]"},
 	{regexp.MustCompile(`AKIA[0-9A-Z]{16}`), "[redacted]"},
 	{regexp.MustCompile(`eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}`), "[redacted]"},
 	{regexp.MustCompile(`(?i)(bearer\s+)[^\s"']+`), "${1}[redacted]"},
