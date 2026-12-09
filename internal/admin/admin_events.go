@@ -278,6 +278,12 @@ func (h *AdminEventHub) serveEvents(w http.ResponseWriter, r *http.Request, sess
 	cred := h.watchCredential(sess, tok)
 	defer cred.stop()
 	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
+	// A revoke between the handshake and the subscription above has no subscriber to
+	// signal, so look at the credential once now: it is already gone -> 4401 at once.
+	if !sessionOK() {
+		_ = c.Close(closeSessionEnded, "session ended")
+		return
+	}
 
 	ctx := c.CloseRead(context.Background())
 	if !h.writeInitialEvents(ctx, c, sessionExpiresAt) {
@@ -875,6 +881,10 @@ func (h *AdminEventHub) serveV3(c *websocket.Conn, sess *eventSession, tok *even
 	cred := h.watchCredential(sess, tok)
 	defer cred.stop()
 	recheck, revoked, sessionOK := cred.tick, cred.signal, cred.ok
+	if !sessionOK() { // revoked between the handshake and the subscription (no signal then)
+		_ = c.Close(closeSessionEnded, "session ended")
+		return
+	}
 
 	// hello.seq: a later sub with resume{epoch, seq: hello.seq} replays every state event
 	// published after this point (events-ws.v3.md section 5).
