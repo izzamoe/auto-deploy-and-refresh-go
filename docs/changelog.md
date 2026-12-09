@@ -3,7 +3,7 @@
 Every release of auto-deploy, newest first. The admin panel shows this file on the
 Change logs page. Items cite the tag or the commit they come from.
 
-## v1.19.0 — TBD
+## v1.20.0 — 2026-12-09
 
 ### Added
 - Scoped API tokens: a token carries scopes (`apps:read`, `logs:read`, `deploy`, `config:write`, `secrets:write`, `dangerous`, `audit:read`), optional app grants and an expiry; every route is default-deny against a static scope registry (af1ab6f, 2771fe1, b3ebe40).
@@ -24,7 +24,6 @@ Change logs page. Items cite the tag or the commit they come from.
 - Staging before production: an app with `requireStagingPass` only deploys a tag that its staging app already ran to a successful end; otherwise `staging_not_passed` (f4ab0fd).
 - Deploy notifications that name the job, the failure code and a link to the history page; outgoing webhooks signed with HMAC-SHA256 for `deploy.finished`, `proposal.created` and `crashloop.detected` (61d637e, 98e2d2e).
 - An agent operations guide generated from the running build at `/llms/07-agent-operations.md`, and a troubleshooting guide keyed by failure code (9b947b9, 9b1162e).
-- Per-app release provider: an app deploys from GitHub (default) or from a GitLab release, with the GitLab project path (nested groups allowed), the asset link resolved through the GitLab Releases API, a GitLab settings page and `/admin/api/v1/settings/gitlab` for the instance URL and token (35bdbf6).
 - GitLab apps in the agent features: proposals, app registration and manifests take `provider`, the preflight and the app context read GitLab releases on GitLab, a missing GitLab asset is `artifact_not_found` and a webhook deploy waits for it, and the GitLab settings are a password-approved `gitlab.config` proposal for tokens (0786cfd, 40870fa, 12c5f19).
 
 ### Changed
@@ -36,6 +35,11 @@ Change logs page. Items cite the tag or the commit they come from.
 - A token's hash is stored with a `v2:` prefix, so after a downgrade a scoped token becomes a 401 instead of a full-access token (d95e1ed).
 - GitHub and Telegram secrets are masked as a fixed marker with a fingerprint, with no length and no trailing characters (4e0eae9).
 - The GitLab token is never returned by the API, proposals hold only its fingerprint, and GitLab token formats and `PRIVATE-TOKEN` values are redacted from logs (35bdbf6, 0786cfd, 6d1c8f7).
+
+## v1.19.0 — 2026-12-08
+
+### Added
+- Per-app release provider: an app deploys from GitHub (default) or from a GitLab release, with the GitLab project path (nested groups allowed), the asset link resolved through the GitLab Releases API, a GitLab settings page and `/admin/api/v1/settings/gitlab` for the instance URL and token (35bdbf6).
 
 ## v1.18.0 — 2026-11-27
 
