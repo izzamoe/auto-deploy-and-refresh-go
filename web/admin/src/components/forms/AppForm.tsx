@@ -31,6 +31,8 @@ import { ApiError, api, describeError } from "@/lib/api/client";
 import type { Schemas } from "@/lib/api/client";
 import { useEventStore, useTopic, useTopicFrames } from "@/lib/events/provider";
 import { envVarsToText, argsToText, firstInvalidEnvName, normalizeArgsText, normalizeEnvText, parseArgsText, parseEnvText } from "@/lib/envargs";
+import { PROVIDERS, PROVIDER_LABEL, isValidRepoPath, providerOf } from "@/lib/providers";
+import type { Provider } from "@/lib/providers";
 import { queryKeys, upsertAppInCache } from "@/lib/query";
 import { ArgsEditor } from "./ArgsEditor";
 import { EnvEditor } from "./EnvEditor";
@@ -45,16 +47,16 @@ const ServiceUnitDialog = dynamic(() => import("@/components/apps/ServiceUnitDia
 
 type App = Schemas["App"];
 
-const KNOWN_FIELDS = ["name", "binaryPath", "serviceName", "githubRepo", "artifactName", "webhookSecret", "runAsUser", "healthUrl", "envVars", "args"] as const;
+const KNOWN_FIELDS = ["name", "binaryPath", "serviceName", "provider", "githubRepo", "artifactName", "webhookSecret", "runAsUser", "healthUrl", "requireDigest", "envVars", "args"] as const;
 type FieldKey = (typeof KNOWN_FIELDS)[number];
 type FieldErrors = Partial<Record<FieldKey, string>>;
-
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 interface Values {
   name: string;
   serviceName: string;
   binaryPath: string;
+  provider: Provider;
+  /** The repo path on the provider (JSON name kept: `githubRepo`). */
   githubRepo: string;
   artifactName: string;
   webhookSecret: string;
@@ -65,13 +67,14 @@ interface Values {
   requireDigest: boolean;
 }
 
-const EMPTY: Values = { name: "", serviceName: "", binaryPath: "", githubRepo: "", artifactName: "", webhookSecret: "", enabled: true, runAsUser: "", hardening: false, healthUrl: "", requireDigest: false };
+const EMPTY: Values = { name: "", serviceName: "", binaryPath: "", provider: "github", githubRepo: "", artifactName: "", webhookSecret: "", enabled: true, runAsUser: "", hardening: false, healthUrl: "", requireDigest: false };
 
 function fromApp(app: App): Values {
   return {
     name: app.name,
     serviceName: app.serviceName,
     binaryPath: app.binaryPath,
+    provider: providerOf(app),
     githubRepo: app.githubRepo,
     artifactName: app.artifactName,
     webhookSecret: "",
@@ -79,7 +82,8 @@ function fromApp(app: App): Values {
     runAsUser: app.runAsUser ?? "",
     hardening: app.hardening ?? false,
     healthUrl: app.healthUrl ?? "",
-    requireDigest: app.requireDigest ?? false,
+    // GitLab releases publish no digest (003): the server rejects requireDigest there.
+    requireDigest: providerOf(app) === "gitlab" ? false : (app.requireDigest ?? false),
   };
 }
 
@@ -107,7 +111,7 @@ function describedBy(id: string, error?: string, hint?: string): string | undefi
   return ids.length ? ids.join(" ") : undefined;
 }
 
-function SwitchRow({ id, label, hint, checked, onChange }: { id: string; label: string; hint: string; checked: boolean; onChange: (v: boolean) => void }) {
+function SwitchRow({ id, label, hint, checked, onChange, disabled }: { id: string; label: string; hint: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
     <div className="flex items-center justify-between gap-4 rounded-2xl bg-secondary p-4">
       <div className="space-y-0.5">
@@ -116,7 +120,7 @@ function SwitchRow({ id, label, hint, checked, onChange }: { id: string; label: 
           {hint}
         </p>
       </div>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} aria-describedby={`${id}-hint`} />
+      <Switch id={id} checked={checked} onCheckedChange={onChange} disabled={disabled} aria-describedby={`${id}-hint`} />
     </div>
   );
 }
@@ -170,7 +174,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [created, setCreated] = useState<{ name: string; secret: string } | null>(null);
+  const [created, setCreated] = useState<{ name: string; secret: string; provider: Provider } | null>(null);
   const [unitOpen, setUnitOpen] = useState(false);
   const [conflict] = useEditConflict(appId);
 
@@ -219,6 +223,11 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
   const argsDirty = editing && argsBase !== null && normalizeArgsText(argsText) !== argsBase;
 
   const set = <K extends keyof Values>(key: K, value: Values[K]) => setV((prev) => ({ ...prev, [key]: value }));
+  const gitlab = v.provider === "gitlab";
+  // GitLab has no release digest (003): switching to it turns digest verification off.
+  const setProvider = (provider: Provider) => setV((prev) => ({ ...prev, provider, requireDigest: provider === "gitlab" ? false : prev.requireDigest }));
+  /** The field-error text of a field; the repo path follows the provider. */
+  const fieldErrorText = (key: FieldKey) => t(key === "githubRepo" && gitlab ? "form.fieldError.gitlabRepo" : (`form.fieldError.${key}` as MessageKey));
 
   function applyServerError(err: unknown): void {
     if (err instanceof ApiError && err.fieldErrors.length > 0) {
@@ -226,7 +235,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
       let other = false;
       for (const fe of err.fieldErrors) {
         const key = (fe.field ?? "").split(/[.[]/)[0] as FieldKey;
-        if ((KNOWN_FIELDS as readonly string[]).includes(key)) next[key] = t(`form.fieldError.${key}` as MessageKey);
+        if ((KNOWN_FIELDS as readonly string[]).includes(key)) next[key] = fieldErrorText(key);
         else other = true;
       }
       setErrors(next);
@@ -241,7 +250,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
     const next: FieldErrors = {};
     const required = ["name", "serviceName", "binaryPath", "githubRepo", "artifactName"] as const;
     for (const key of required) if (v[key].trim() === "") next[key] = t("form.required");
-    if (!next.githubRepo && !REPO_RE.test(v.githubRepo.trim())) next.githubRepo = t("form.fieldError.githubRepo");
+    if (!next.githubRepo && !isValidRepoPath(v.provider, v.githubRepo.trim())) next.githubRepo = fieldErrorText("githubRepo");
     if (v.webhookSecret !== "" && v.webhookSecret.length < 32) next.webhookSecret = t("form.fieldError.webhookSecret");
     const envVars = parseEnvText(envText);
     const bad = firstInvalidEnvName(envVars);
@@ -255,11 +264,12 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
     name: v.name.trim(),
     serviceName: v.serviceName.trim(),
     binaryPath: v.binaryPath.trim(),
+    provider: v.provider,
     githubRepo: v.githubRepo.trim(),
     artifactName: v.artifactName.trim(),
     enabled: v.enabled,
     hardening: v.hardening,
-    requireDigest: v.requireDigest,
+    requireDigest: gitlab ? false : v.requireDigest,
   });
 
   async function submit(e: FormEvent) {
@@ -281,7 +291,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
         });
         upsertAppInCache(client, res.app); // the response is the row: no list refetch (002)
         void client.invalidateQueries({ queryKey: queryKeys.stats, refetchType: "none" });
-        setCreated({ name: res.app.name, secret: res.webhookSecret });
+        setCreated({ name: res.app.name, secret: res.webhookSecret, provider: providerOf(res.app) });
         return;
       }
 
@@ -353,7 +363,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
       {conflict && <ConflictNotice kind={conflict} onReload={onReload} />}
 
       {created ? (
-        <WebhookSnippet appName={created.name} secret={created.secret} onDismiss={() => router.push("/apps/")} />
+        <WebhookSnippet appName={created.name} secret={created.secret} provider={created.provider} onDismiss={() => router.push("/apps/")} />
       ) : (
         <form onSubmit={submit} noValidate className="space-y-4" data-testid="app-form">
           {(formError || errorKeys.length > 0) && (
@@ -366,7 +376,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
                     {errorKeys.map((k) => (
                       <li key={k}>
                         <a href={`#${fieldId(k)}`} className="underline">
-                          {t(labelKey(k))}
+                          {t(labelKey(k, v.provider))}
                         </a>
                       </li>
                     ))}
@@ -392,8 +402,25 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
               <Field id="f-binary" label={t("form.binaryPath")} error={fe("binaryPath")}>
                 <Input id="f-binary" name="binaryPath" required autoComplete="off" value={v.binaryPath} onChange={(e) => set("binaryPath", e.target.value)} aria-invalid={fe("binaryPath") ? true : undefined} aria-describedby={describedBy("f-binary", fe("binaryPath"))} />
               </Field>
-              <Field id="f-repo" label={t("form.githubRepo")} error={fe("githubRepo")} hint={t("form.githubRepo.hint")}>
-                <Input id="f-repo" name="githubRepo" required autoComplete="off" value={v.githubRepo} onChange={(e) => set("githubRepo", e.target.value)} aria-invalid={fe("githubRepo") ? true : undefined} aria-describedby={describedBy("f-repo", fe("githubRepo"), "x")} />
+              <Field id="f-provider" label={t("form.provider")} error={fe("provider")} hint={t("form.provider.hint")}>
+                <select
+                  id="f-provider"
+                  name="provider"
+                  value={v.provider}
+                  onChange={(e) => setProvider(e.target.value as Provider)}
+                  aria-invalid={fe("provider") ? true : undefined}
+                  aria-describedby={describedBy("f-provider", fe("provider"), "x")}
+                  className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm"
+                >
+                  {PROVIDERS.map((p) => (
+                    <option key={p} value={p}>
+                      {PROVIDER_LABEL[p]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field id="f-repo" label={t(gitlab ? "form.gitlabRepo" : "form.githubRepo")} error={fe("githubRepo")} hint={t(gitlab ? "form.gitlabRepo.hint" : "form.githubRepo.hint")}>
+                <Input id="f-repo" name="githubRepo" required autoComplete="off" spellCheck={false} placeholder={gitlab ? "group/project" : "owner/repo"} value={v.githubRepo} onChange={(e) => set("githubRepo", e.target.value)} aria-invalid={fe("githubRepo") ? true : undefined} aria-describedby={describedBy("f-repo", fe("githubRepo"), "x")} />
               </Field>
               <Field id="f-artifact" label={t("form.artifactName")} error={fe("artifactName")}>
                 <Input id="f-artifact" name="artifactName" required autoComplete="off" value={v.artifactName} onChange={(e) => set("artifactName", e.target.value)} aria-invalid={fe("artifactName") ? true : undefined} aria-describedby={describedBy("f-artifact", fe("artifactName"))} />
@@ -415,7 +442,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
                 <Field id="f-health" label={t("form.healthUrl")} error={fe("healthUrl")} hint={t("form.healthUrl.hint")}>
                   <Input id="f-health" name="healthUrl" type="url" inputMode="url" autoComplete="off" value={v.healthUrl} onChange={(e) => set("healthUrl", e.target.value)} aria-invalid={fe("healthUrl") ? true : undefined} aria-describedby={describedBy("f-health", fe("healthUrl"), "x")} />
                 </Field>
-                <SwitchRow id="f-digest" label={t("form.requireDigest")} hint={t("form.requireDigest.hint")} checked={v.requireDigest} onChange={(c) => set("requireDigest", c)} />
+                <SwitchRow id="f-digest" label={t("form.requireDigest")} hint={t(gitlab ? "form.requireDigest.gitlabHint" : "form.requireDigest.hint")} checked={gitlab ? false : v.requireDigest} disabled={gitlab} onChange={(c) => set("requireDigest", c)} />
               </div>
             </details>
 
@@ -452,7 +479,7 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
               onApplied={() => success(t("apps.unit.done"))}
             />
           )}
-          <WebhookReference appName={v.name} secret={v.webhookSecret} />
+          <WebhookReference appName={v.name} secret={v.webhookSecret} provider={v.provider} />
         </>
       )}
     </div>
@@ -460,12 +487,12 @@ function AppFormInner({ appId, initial, onReload }: InnerProps) {
 }
 
 function fieldId(k: FieldKey): string {
-  const map: Record<FieldKey, string> = { name: "f-name", binaryPath: "f-binary", serviceName: "f-service", githubRepo: "f-repo", artifactName: "f-artifact", webhookSecret: "f-secret", runAsUser: "f-user", healthUrl: "f-health", envVars: "env-vars", args: "service-args" };
+  const map: Record<FieldKey, string> = { name: "f-name", binaryPath: "f-binary", serviceName: "f-service", provider: "f-provider", githubRepo: "f-repo", artifactName: "f-artifact", webhookSecret: "f-secret", runAsUser: "f-user", healthUrl: "f-health", requireDigest: "f-digest", envVars: "env-vars", args: "service-args" };
   return map[k];
 }
 
-function labelKey(k: FieldKey): MessageKey {
-  const map: Record<FieldKey, MessageKey> = { name: "form.name", binaryPath: "form.binaryPath", serviceName: "form.serviceName", githubRepo: "form.githubRepo", artifactName: "form.artifactName", webhookSecret: "form.webhookSecret", runAsUser: "form.runAsUser", healthUrl: "form.healthUrl", envVars: "form.env", args: "form.args" };
+function labelKey(k: FieldKey, provider: Provider): MessageKey {
+  const map: Record<FieldKey, MessageKey> = { name: "form.name", binaryPath: "form.binaryPath", serviceName: "form.serviceName", provider: "form.provider", githubRepo: provider === "gitlab" ? "form.gitlabRepo" : "form.githubRepo", artifactName: "form.artifactName", webhookSecret: "form.webhookSecret", runAsUser: "form.runAsUser", healthUrl: "form.healthUrl", requireDigest: "form.requireDigest", envVars: "form.env", args: "form.args" };
   return map[k];
 }
 

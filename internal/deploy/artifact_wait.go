@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/izzamoe/auto-deploy/internal/store"
 )
 
 // 003 FR-067 (LV-16, R-T1, Q20): a webhook-triggered deploy whose release exists but whose
@@ -64,7 +66,9 @@ func isAssetMissing(err error) bool {
 // webhook job, only while the limit is not reached, and only when the release is known to
 // exist without the asset. A plain 404 of the public download URL cannot tell a missing
 // release from a missing asset, so the resolver's digest lookup (GitHub API) is asked.
-func waitsForAsset(ctx context.Context, resolver ArtifactResolver, repo, tag, artifact string, err error, waited time.Duration) bool {
+// The lookup goes to the app's provider: GitLab publishes no digest and answers "" with
+// no error, so a GitLab app waits only when its own client reported the asset missing.
+func waitsForAsset(ctx context.Context, resolver ArtifactResolver, provider, repo, tag, artifact string, err error, waited time.Duration) bool {
 	if triggerOf(ctx) != "webhook" || waited >= artifactWaitMax || FailureCodeOf(err) != FailArtifactNotFound {
 		return false
 	}
@@ -72,7 +76,7 @@ func waitsForAsset(ctx context.Context, resolver ArtifactResolver, repo, tag, ar
 		return true
 	}
 	if d, ok := resolver.(ArtifactDigester); ok {
-		_, lookupErr := d.ArtifactDigest(ctx, repo, tag, artifact)
+		_, lookupErr := d.ArtifactDigest(ctx, store.NormalizeProvider(provider), repo, tag, artifact)
 		return isAssetMissing(lookupErr)
 	}
 	return false

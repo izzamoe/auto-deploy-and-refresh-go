@@ -35,7 +35,7 @@ func TestSelfDeployResolver_GuardRollbackIsOneTerminalRow(t *testing.T) {
 	if _, err := store.NewAdminUserStore(db); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Migrate(db); err != nil { // the v2 job columns, as in main
+	if err := store.Migrate(db); err != nil { // the v3 job columns, as in main
 		t.Fatal(err)
 	}
 	a, err := apps.Create("self", "secret-self-0123456789", "/opt/ad/auto-deploy", "auto-deploy.service", "o/ad", "ad")

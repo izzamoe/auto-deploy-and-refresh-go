@@ -15,7 +15,7 @@ func TestPromote_WebhookRefusesATagStagingHasNotPassed(t *testing.T) {
 	if _, err := store.NewAdminUserStore(q.DB()); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Migrate(q.DB()); err != nil { // deploy_jobs.artifact_sha256 is a v2 column
+	if err := store.Migrate(q.DB()); err != nil { // deploy_jobs.artifact_sha256 is a migration v1 column
 		t.Fatal(err)
 	}
 	staging, err := apps.Create("a-staging", "stg-secret", "/opt/a/stg", "a-stg.service", "o/a", "a")

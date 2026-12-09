@@ -42,7 +42,7 @@ type ManifestPlanStore struct {
 	now func() time.Time
 }
 
-// NewManifestPlanStore creates the table when it is missing (migration v4 is the source of the
+// NewManifestPlanStore creates the table when it is missing (migration v5 is the source of the
 // definition) and returns the store.
 func NewManifestPlanStore(db *sql.DB) (*ManifestPlanStore, error) {
 	if _, err := db.Exec(manifestPlansDDL); err != nil {

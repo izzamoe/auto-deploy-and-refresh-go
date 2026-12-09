@@ -6,7 +6,7 @@ import (
 	"regexp"
 )
 
-// appEnvFlagsDDL is the app_env_flags table of migration v2 (data-model §1.2); the store
+// appEnvFlagsDDL is the app_env_flags table of migration v3 (data-model §1.2); the store
 // constructor runs the same statement so it also works before Migrate.
 const appEnvFlagsDDL = `CREATE TABLE IF NOT EXISTS app_env_flags (
 		app_id     TEXT NOT NULL,

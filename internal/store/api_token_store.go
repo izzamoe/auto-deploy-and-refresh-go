@@ -66,8 +66,8 @@ type APITokenStore struct {
 }
 
 // NewAPITokenStore opens the token store, creating the table when Migrate has not
-// run yet (same DDL as migration v1) and the v2 token columns (the definitions of
-// migration v2, so a store built on a database that Migrate has not touched still
+// run yet (same DDL as migration v1) and the v3 token columns (the definitions of
+// migration v3, so a store built on a database that Migrate has not touched still
 // works; Migrate then finds them present).
 func NewAPITokenStore(db *sql.DB) (*APITokenStore, error) {
 	if _, err := db.Exec(apiTokensDDL); err != nil {

@@ -45,7 +45,7 @@ export const idDashboard = {
   "dashboard.account.session": "Sesi berlaku hingga {time}",
   "dashboard.account.manage": "Kelola akun",
   "dashboard.addApp.title": "Tambah aplikasi",
-  "dashboard.addApp.body": "Pasang deploy otomatis untuk repositori GitHub baru.",
+  "dashboard.addApp.body": "Pasang deploy otomatis untuk repositori GitHub atau GitLab baru.",
   "dashboard.addApp.action": "Tambah aplikasi",
   "dashboard.recent.title": "Deploy terbaru",
   "dashboard.recent.empty": "Belum ada deploy.",

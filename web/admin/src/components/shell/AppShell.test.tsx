@@ -77,6 +77,7 @@ describe("AppShell structure", () => {
       ["Aplikasi", "/apps"],
       ["Riwayat", "/history"],
       ["GitHub", "/settings/github"],
+      ["GitLab", "/settings/gitlab"],
       ["Telegram", "/settings/telegram"],
       ["Log sistem", "/logs"],
       ["Akun", "/account"],

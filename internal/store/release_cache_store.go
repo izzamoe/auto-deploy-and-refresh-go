@@ -27,7 +27,7 @@ type ReleaseCacheStore struct {
 // cacheTimeFormat is fixed width so that text order is time order.
 const cacheTimeFormat = "2006-01-02T15:04:05.000000000Z"
 
-// NewReleaseCacheStore wraps db and makes sure the table exists (the v3 migration creates the
+// NewReleaseCacheStore wraps db and makes sure the table exists (the v4 migration creates the
 // same table; creating it here is idempotent).
 func NewReleaseCacheStore(db *sql.DB) (*ReleaseCacheStore, error) {
 	if _, err := db.Exec(releaseCacheDDL); err != nil {

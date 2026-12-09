@@ -380,7 +380,7 @@ func renderIndex(sections []section, routes []route, repoURL, ref, docsDir strin
 	var b bytes.Buffer
 
 	b.WriteString("# auto-deploy\n\n")
-	b.WriteString("> Deployment service for Linux/systemd hosts. If you are an AI agent working in an application repository that deploys here, this file tells you how to build a CI/CD pipeline this server will accept: publish a GitHub Release whose asset is a raw Linux ELF binary named exactly as configured, then POST the tag to /webhook.\n\n")
+	b.WriteString("> Deployment service for Linux/systemd hosts. If you are an AI agent working in an application repository that deploys here, this file tells you how to build a CI/CD pipeline this server will accept: publish a GitHub Release (or a GitLab release, for an app whose provider is gitlab) whose asset is a raw Linux ELF binary named exactly as configured, then POST the tag to /webhook.\n\n")
 
 	fmt.Fprintf(&b, "Version: %s\n", VersionPlaceholder)
 	fmt.Fprintf(&b, "Repository: %s\n", repoURL)

@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 const APPS = [
-  { id: "a1", name: "web-api", serviceName: "web-api.service", githubRepo: "acme/web-api", binaryPath: "/opt/web-api/bin", artifactName: "web-api-linux-amd64", enabled: true, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", lastJobId: "j1", lastJobStatus: "in_progress", lastDeployTag: "v1.2.0", lastDeployTime: "2026-11-25T00:00:00Z" },
+  { id: "a1", name: "web-api", serviceName: "web-api.service", githubRepo: "acme/web-api", provider: "github", binaryPath: "/opt/web-api/bin", artifactName: "web-api-linux-amd64", enabled: true, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", lastJobId: "j1", lastJobStatus: "in_progress", lastDeployTag: "v1.2.0", lastDeployTime: "2026-11-25T00:00:00Z" },
   { id: "a2", name: "worker", serviceName: "worker.service", githubRepo: "acme/worker", binaryPath: "/opt/worker/bin", artifactName: "worker", enabled: false, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z", lastJobId: "j2", lastJobStatus: "succeeded", lastDeployTag: "v0.9.0", lastDeployTime: "2026-11-24T00:00:00Z" },
 ];
 
@@ -207,7 +207,54 @@ describe("Apps page (T088, FR-078, B57, B52, FR-073)", () => {
     fireEvent.click(within(card).getByRole("button", { name: "Deploy" }));
     const input = await screen.findByPlaceholderText("Tag (mis. v1.2.3)");
     expect(input.tagName).toBe("INPUT");
-    expect(screen.getByText("Daftar rilis tidak tersedia; isi tag secara manual.")).toBeInTheDocument();
+    expect(screen.getByText("Daftar rilis GitHub tidak tersedia; isi tag secara manual.")).toBeInTheDocument();
+  });
+
+  // ---- 003: release provider -----------------------------------------------------------------
+  const GITLAB_APP = { ...NEW_APP, id: "a3", name: "infra", githubRepo: "acme/platform/infra", provider: "gitlab" };
+
+  it("shows the provider next to the repo path; an app without the field (pre-003) is GitHub", async () => {
+    installFetch(routes({ "GET /admin/api/v1/apps": () => ({ status: 200, body: { apps: [...APPS, GITLAB_APP] } }), "GET /admin/api/v1/apps/a3/service/status": () => ({ status: 200, body: { status: "active" } }) }));
+    mount();
+    const gl = await screen.findByTestId("app-card-a3");
+    expect(within(gl).getByText("acme/platform/infra")).toBeInTheDocument();
+    expect(screen.getByTestId("app-provider-a3")).toHaveTextContent("GitLab");
+    expect(screen.getByTestId("app-provider-a3")).toHaveAttribute("data-provider", "gitlab");
+    expect(screen.getByTestId("app-provider-a1")).toHaveTextContent("GitHub");
+    expect(screen.getByTestId("app-provider-a2")).toHaveTextContent("GitHub"); // no `provider` in the payload
+  });
+
+  it("?q matches the provider too", async () => {
+    nav.q = "gitlab";
+    installFetch(routes({ "GET /admin/api/v1/apps": () => ({ status: 200, body: { apps: [...APPS, GITLAB_APP] } }), "GET /admin/api/v1/apps/a3/service/status": () => ({ status: 200, body: { status: "active" } }) }));
+    mount();
+    expect(await screen.findByTestId("app-card-a3")).toBeInTheDocument();
+    expect(screen.queryByTestId("app-card-a1")).toBeNull();
+    expect(screen.queryByTestId("app-card-a2")).toBeNull();
+  });
+
+  it("a GitLab app whose release list fails names GitLab in the manual-tag fallback", async () => {
+    installFetch(
+      routes({
+        "GET /admin/api/v1/apps": () => ({ status: 200, body: { apps: [GITLAB_APP] } }),
+        "GET /admin/api/v1/apps/a3/service/status": () => ({ status: 200, body: { status: "active" } }),
+        "GET /admin/api/v1/apps/a3/releases": () => ({ status: 502, body: errorBody("upstream_error") }),
+      }),
+    );
+    mount();
+    const card = await screen.findByTestId("app-card-a3");
+    fireEvent.click(within(card).getByRole("button", { name: "Deploy" }));
+    await screen.findByPlaceholderText("Tag (mis. v1.2.3)");
+    expect(screen.getByText("Daftar rilis GitLab tidak tersedia; isi tag secara manual.")).toBeInTheDocument();
+  });
+
+  it("an app.upserted event carries the provider into the card", async () => {
+    installFetch(routes({ "GET /admin/api/v1/apps/a3/service/status": () => ({ status: 200, body: { status: "active" } }) }));
+    mount();
+    await screen.findByTestId("app-card-a1");
+    await act(async () => goLive(FakeWebSocket.instances[0]));
+    await sendEvent({ protocol: "3", id: "evt-30", seq: 30, topic: "apps", type: "app.upserted", ts: new Date().toISOString(), appId: "a3", origin: "c-99999999", payload: { app: GITLAB_APP } });
+    expect(await screen.findByTestId("app-provider-a3")).toHaveTextContent("GitLab");
   });
 
   it("delete asks for confirmation, can also remove the unit file (Q-10), then refreshes", async () => {

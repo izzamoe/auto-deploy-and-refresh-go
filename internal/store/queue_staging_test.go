@@ -9,7 +9,7 @@ import (
 // app already ran that tag to the end (status succeeded, not rolled back, with the digest it
 // verified), soak included: a soak failure is a failed + rolled back job.
 
-// stagingQueue is a queue on a fully migrated database (deploy_jobs.artifact_sha256 is a v2 column).
+// stagingQueue is a queue on a fully migrated database (deploy_jobs.artifact_sha256 is a migration v1 column).
 func stagingQueue(t *testing.T) *DeployQueue {
 	t.Helper()
 	q := newTestQueue(t, 10)

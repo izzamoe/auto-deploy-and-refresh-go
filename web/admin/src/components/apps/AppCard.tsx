@@ -15,6 +15,7 @@ import { effectiveStatus } from "@/lib/events/store";
 import { announce } from "@/components/common/LiveAnnouncer";
 import type { MessageKey } from "@/i18n";
 import { useEventStore, useEventsFresh, useJobProgress, useServiceState, useTopicFrames } from "@/lib/events/provider";
+import { PROVIDER_LABEL, providerOf } from "@/lib/providers";
 import { invalidateAfterJob, queryKeys, removeAppFromCache, upsertAppInCache } from "@/lib/query";
 import { CARD_TITLE } from "@/components/common/cardStyles";
 import { cn } from "@/lib/utils";
@@ -103,8 +104,8 @@ export function AppCard({ app, onMessage }: Props) {
     },
   });
 
+  const provider = providerOf(app);
   const fields: [string, string][] = [
-    [t("apps.field.repo"), app.githubRepo],
     [t("apps.field.binary"), app.binaryPath],
     [t("apps.field.artifact"), app.artifactName],
   ];
@@ -132,6 +133,15 @@ export function AppCard({ app, onMessage }: Props) {
       </header>
 
       <dl className="grid gap-1.5 text-sm">
+        <div className="flex gap-2">
+          <dt className="w-16 shrink-0 text-muted-foreground">{t("apps.field.repo")}</dt>
+          <dd className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium">
+            <span data-testid={`app-provider-${app.id}`} data-provider={provider} className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">
+              {PROVIDER_LABEL[provider]}
+            </span>
+            <span className="min-w-0 break-all">{app.githubRepo}</span>
+          </dd>
+        </div>
         {fields.map(([label, value]) => (
           <div key={label} className="flex gap-2">
             <dt className="w-16 shrink-0 text-muted-foreground">{label}</dt>
@@ -178,7 +188,7 @@ export function AppCard({ app, onMessage }: Props) {
 
       <ServiceControls appId={app.id} appName={app.name} onMessage={onMessage} />
 
-      {deployOpen && <DeployDialog appId={app.id} appName={app.name} open onOpenChange={setDeployOpen} onQueued={(tag) => onMessage("success", t("apps.deployDialog.queued", { tag }))} />}
+      {deployOpen && <DeployDialog appId={app.id} appName={app.name} provider={provider} open onOpenChange={setDeployOpen} onQueued={(tag) => onMessage("success", t("apps.deployDialog.queued", { tag }))} />}
 
       <ConfirmDialog
         open={deleteOpen}

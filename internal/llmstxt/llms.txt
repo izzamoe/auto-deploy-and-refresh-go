@@ -1,6 +1,6 @@
 # auto-deploy
 
-> Deployment service for Linux/systemd hosts. If you are an AI agent working in an application repository that deploys here, this file tells you how to build a CI/CD pipeline this server will accept: publish a GitHub Release whose asset is a raw Linux ELF binary named exactly as configured, then POST the tag to /webhook.
+> Deployment service for Linux/systemd hosts. If you are an AI agent working in an application repository that deploys here, this file tells you how to build a CI/CD pipeline this server will accept: publish a GitHub Release (or a GitLab release, for an app whose provider is gitlab) whose asset is a raw Linux ELF binary named exactly as configured, then POST the tag to /webhook.
 
 Version: {{VERSION}}
 Repository: https://github.com/izzamoe/auto-deploy-and-refresh-go
@@ -44,6 +44,7 @@ so a second architecture would have to overwrite the same asset.
 - [Failure symptoms and their causes](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/05-troubleshooting.md): Most failures are the artifact contract, not the pipeline. Map the symptom to the cause here before changing the workflow.
 - [Server configuration (operator reference)](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/06-server-configuration.md): Not needed to write a pipeline. This is for whoever runs the auto-deploy instance itself: process-level settings come from environment variables, per-application settings live in SQLite and are edited through the admin UI.
 - [Operating this server as an agent](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/07-agent-operations.md): How an AI agent operates this deploy server over MCP and the admin API with a scoped token: connect, read the context, deploy, change configuration, and ask the owner for approval of anything dangerous.
+- [GitLab releases (provider = gitlab)](https://github.com/izzamoe/auto-deploy-and-refresh-go/blob/master/docs/llms/07-gitlab-provider.md): An app can be deployed from a GitLab release instead of a GitHub one: the owner sets the app's provider to `gitlab` and its repo path to the GitLab project path. The artifact contract is unchanged — raw Linux ELF, exact asset name, at most 100 MiB — but the asset is a release *link*, resolved through the GitLab Releases API, whose `name` must equal the configured artifact name byte for byte.
 
 ## Endpoints reachable from your pipeline
 

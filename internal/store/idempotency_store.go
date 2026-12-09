@@ -35,7 +35,7 @@ type IdempotencyRecord struct {
 	Response   []byte
 }
 
-// IdempotencyStore keeps the keys in idempotency_keys (migration v2).
+// IdempotencyStore keeps the keys in idempotency_keys (migration v3).
 type IdempotencyStore struct {
 	db  *sql.DB
 	now func() time.Time

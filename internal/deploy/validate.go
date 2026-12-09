@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/izzamoe/auto-deploy/internal/store"
 )
 
 // Input validation of an app's deployment-critical fields (FR-040, B7, B22, Q-11).
@@ -25,6 +27,56 @@ const (
 var binaryPathDenylist = []string{"/etc", "/usr/bin", "/usr/sbin", "/bin", "/sbin", "/boot", "/proc", "/sys", "/dev"}
 
 var githubRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// gitlabProjectRe matches a GitLab project path: a namespace (group, optionally
+// nested subgroups) and the project, each segment [A-Za-z0-9_.-]+.
+var gitlabProjectRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$`)
+
+const (
+	maxGitLabProjectLen   = 255
+	maxGitLabPathSegments = 21 // 20 nested groups + the project (GitLab's limit)
+)
+
+// ValidateProvider accepts the release providers an app can be deployed from:
+// "github" and "gitlab"; the empty string means "github" (specs/003).
+func ValidateProvider(p string) error {
+	switch p {
+	case "", store.ProviderGitHub, store.ProviderGitLab:
+		return nil
+	}
+	return fmt.Errorf("provider must be %q or %q", store.ProviderGitHub, store.ProviderGitLab)
+}
+
+// ValidateGitLabProject checks a GitLab project path "group[/subgroup...]/project":
+// at least two segments of [A-Za-z0-9_.-]+, none "." or "..". The value is sent
+// URL-escaped as the :id of the GitLab Projects API.
+func ValidateGitLabProject(path string) error {
+	if len(path) > maxGitLabProjectLen {
+		return fmt.Errorf("GitLab project path is too long (max %d)", maxGitLabProjectLen)
+	}
+	if !gitlabProjectRe.MatchString(path) {
+		return errors.New("GitLab project path must look like group/project or group/subgroup/project (letters, digits, . _ -)")
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) > maxGitLabPathSegments {
+		return fmt.Errorf("GitLab project path has too many segments (max %d)", maxGitLabPathSegments)
+	}
+	for _, part := range parts {
+		if part == "." || part == ".." {
+			return errors.New("GitLab project path must not contain . or .. components")
+		}
+	}
+	return nil
+}
+
+// ValidateRepo checks the repo path for the app's provider: owner/repo for GitHub,
+// a (possibly nested) project path for GitLab.
+func ValidateRepo(provider, repo string) error {
+	if store.NormalizeProvider(provider) == store.ProviderGitLab {
+		return ValidateGitLabProject(repo)
+	}
+	return ValidateGithubRepo(repo)
+}
 
 // hasControl reports whether s contains an ASCII control character (including NUL,
 // CR, LF and tab) or DEL.
@@ -129,6 +181,9 @@ func ValidateArtifactName(name string) error {
 
 // AppInput is the part of an app request that ValidateAppInput judges.
 type AppInput struct {
+	// Provider is the release provider ("" = github); it decides how GithubRepo (the
+	// repo path) is validated.
+	Provider     string
 	BinaryPath   string
 	ServiceName  string
 	GithubRepo   string
@@ -159,7 +214,11 @@ func ValidateAppInput(in AppInput) []FieldError {
 	}
 	check("binaryPath", in.BinaryPath, ValidateBinaryPath)
 	check("serviceName", in.ServiceName, ValidateServiceName)
-	check("githubRepo", in.GithubRepo, ValidateGithubRepo)
+	if err := ValidateProvider(in.Provider); err != nil {
+		errs = append(errs, FieldError{Field: "provider", Message: err.Error()})
+	} else {
+		check("githubRepo", in.GithubRepo, func(repo string) error { return ValidateRepo(in.Provider, repo) })
+	}
 	check("artifactName", in.ArtifactName, ValidateArtifactName)
 	check("runAsUser", in.RunAsUser, ValidateRunAsUser)
 	check("healthUrl", in.HealthURL, ValidateHealthURL)

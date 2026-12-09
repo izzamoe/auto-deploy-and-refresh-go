@@ -45,9 +45,9 @@ func (a *appRegisterAction) Prepare(in ops.PrepareInput) (*ops.Prepared, error) 
 		return nil, err
 	}
 	body := registerRequest(p)
-	errs := validateAdminAPIAppRequest(body, false)
+	errs := validateAdminAPIAppRequest(body, false, store.ProviderGitHub)
 	errs = append(errs, validateAdminAPIAppConfig(body)...)
-	errs = append(errs, validateAdminAPIAppSettings(body)...)
+	errs = append(errs, validateAdminAPIAppSettings(body, store.ProviderGitHub)...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}

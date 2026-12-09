@@ -1354,6 +1354,48 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/api/v1/settings/gitlab:
+    get:
+      tags: [settings]
+      operationId: getGitLabConfig
+      responses:
+        "200":
+          description: Konfigurasi GitLab (token tidak pernah dikirim)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GitLabConfig" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    put:
+      tags: [settings]
+      operationId: saveGitLabConfig
+      parameters:
+        - $ref: "#/components/parameters/XAdminRequest"
+        - $ref: "#/components/parameters/AdminClientId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                baseUrl: { type: string, description: "URL absolut http(s); kosong = pertahankan" }
+                token: { type: string, description: "Kosong = pertahankan token lama" }
+                clearToken: { type: boolean, default: false, description: "true = hapus token tersimpan" }
+      responses:
+        "200":
+          description: Tersimpan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - type: object
+                    required: [status]
+                    properties:
+                      status: { type: string, enum: [updated] }
+                  - $ref: "#/components/schemas/GitLabConfig"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/api/v1/telegram:
     get:
       tags: [settings]
@@ -2091,14 +2133,15 @@ components:
         updatedAt: { type: string, format: date-time }
     App:
       type: object
-      required: [id, name, binaryPath, serviceName, githubRepo, artifactName, enabled, createdAt, updatedAt]
+      required: [id, name, binaryPath, serviceName, githubRepo, artifactName, provider, enabled, createdAt, updatedAt]
       properties:
         id: { type: string }
         name: { type: string }
         binaryPath: { type: string }
         serviceName: { type: string }
-        githubRepo: { type: string }
+        githubRepo: { type: string, description: "Path repo di provider: owner/repo (GitHub) atau group[/subgroup]/project (GitLab)" }
         artifactName: { type: string }
+        provider: { $ref: "#/components/schemas/Provider" }
         enabled: { type: boolean }
         runAsUser: { type: string, description: "BARU (FR-047). Kosong = root." }
         hardening: { type: boolean, description: "BARU (FR-047)" }
@@ -2128,8 +2171,15 @@ components:
           type: string
           description: "Absolut, ter-Clean, tanpa karakter kontrol, spasi, persen, dolar, backslash; bukan di bawah direktori sistem terlarang (FR-040)"
         serviceName: { type: string, description: "Cocok ValidateServiceUnitName; tidak diawali tanda minus" }
-        githubRepo: { type: string, pattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$" }
+        githubRepo:
+          type: string
+          pattern: "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$"
+          description: "Path repo. GitHub: owner/repo (tepat dua segmen). GitLab: group/project atau group/subgroup/project."
         artifactName: { type: string, description: "Tanpa slash, tanpa .., tanpa karakter kontrol" }
+        provider:
+          type: string
+          enum: [github, gitlab]
+          description: "BARU (specs/003). Create: kosong = github. Update: kosong = pertahankan provider tersimpan. GitLab tidak boleh requireDigest=true."
         enabled: { type: boolean, default: true }
         runAsUser: { type: string }
         hardening: { type: boolean }
@@ -2241,6 +2291,17 @@ components:
       properties:
         log: { type: string }
         truncated: { type: boolean, description: "BARU (FR-058)" }
+    Provider:
+      type: string
+      enum: [github, gitlab]
+      description: "Provider rilis app (specs/003); app lama = github"
+    GitLabConfig:
+      type: object
+      required: [baseUrl, tokenSet, tokenSource]
+      properties:
+        baseUrl: { type: string, description: "URL instance GitLab efektif (default https://gitlab.com)" }
+        tokenSet: { type: boolean }
+        tokenSource: { type: string, enum: [database, environment, none] }
     GitHubConfig:
       type: object
       required: [token, hasToken, source]

@@ -62,7 +62,7 @@ type OutgoingWebhookStore struct {
 	now func() time.Time
 }
 
-// NewOutgoingWebhookStore creates the table when it is missing (migration v4 holds the
+// NewOutgoingWebhookStore creates the table when it is missing (migration v5 holds the
 // definition) and returns the store.
 func NewOutgoingWebhookStore(db *sql.DB) (*OutgoingWebhookStore, error) {
 	if _, err := db.Exec(outgoingWebhooksDDL); err != nil {

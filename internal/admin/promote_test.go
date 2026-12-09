@@ -19,7 +19,7 @@ func TestPromote_AdminDeployAndRetryAreGated(t *testing.T) {
 	if _, err := store.NewAdminUserStore(queue.DB()); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Migrate(queue.DB()); err != nil { // deploy_jobs.artifact_sha256 is a v2 column
+	if err := store.Migrate(queue.DB()); err != nil { // deploy_jobs.artifact_sha256 is a migration v1 column
 		t.Fatal(err)
 	}
 	prod, err := apps.Create("prod-app", "secret-prod", "/opt/prod/prod", "prod.service", "owner/p", "artifact")

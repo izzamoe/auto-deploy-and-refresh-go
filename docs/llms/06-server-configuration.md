@@ -15,6 +15,8 @@
 | `TRUSTED_PROXY_CIDRS` | empty | Comma-separated CIDRs/IPs of the reverse proxy whose `CF-Connecting-IP`/`X-Forwarded-For` are trusted as the client address. **Required behind Cloudflare, `cloudflared` or any proxy** (see below). |
 | `GITHUB_TOKEN` | empty | Raises the GitHub API rate limit and enables private-repository artifact downloads. Can also be stored in the database from the admin UI. |
 | `ARTIFACT_WAIT_SEC` | `120` | How long a deploy started by the webhook waits for the release asset when the release exists but the asset is not uploaded yet (the publish race of CI): it asks again every 20 s and then fails with `artifact_not_found`. `0` turns the wait off; a negative or non-numeric value fails startup. A release that does not exist, manual deploys and retries never wait. |
+| `GITLAB_TOKEN` | empty | GitLab access token (`read_api`) for apps whose provider is `gitlab`: reads releases and downloads assets of private projects. Can also be stored in the database from the admin UI, which wins. |
+| `GITLAB_BASE_URL` | `https://gitlab.com` | GitLab instance for `gitlab` apps; set it for a self-managed GitLab. Can also be stored from the admin UI, which wins. |
 | `SELF_SERVICE_NAME` | `auto-deploy.service` | This service's own systemd unit, read by the admin log viewer. |
 | `JOB_WAIT_MAX_HOLD` | `25s` | How long one `GET /admin/api/v1/jobs/{jobId}/wait` request is held open before it answers with the job's current state (the client asks again). A Go duration such as `25s`; a value above `40s` is capped at `40s` because the server's write timeout is 45 s; zero, negative or unparsable fails startup. |
 | `JOB_WAIT_PER_CREDENTIAL` | `4` | Concurrent job waits one credential (a session user or an API token) may hold. One more is answered `429` with `Retry-After: 5`. A positive integer or startup fails. |
@@ -34,7 +36,8 @@ Once any application exists they are ignored — manage applications in the admi
 ## Per-application settings
 
 Held in SQLite, not in the environment, and edited on the app's page in the admin UI:
-target binary path, systemd unit name, GitHub repository, artifact name, enabled flag, the
+target binary path, systemd unit name, release provider (`github` or `gitlab`), repository
+path, artifact name, enabled flag, the
 token hash, per-app environment variables injected into the deployed unit, and per-app
 command-line arguments appended to that unit's `ExecStart` line after the binary path.
 

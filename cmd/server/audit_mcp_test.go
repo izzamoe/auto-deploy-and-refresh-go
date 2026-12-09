@@ -20,6 +20,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/cancel"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/gitlab"
 	"github.com/izzamoe/auto-deploy/internal/mcp"
 	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
@@ -121,6 +122,9 @@ func newMCPAuditEnv(t *testing.T) *mcpAudit {
 
 	tracker := progress.NewProgressTracker()
 	gh := github.NewClient("")
+	gl := gitlab.NewClient("", "")
+	glStore, err := store.NewGitLabConfigStore(db)
+	must(t, err)
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	h := server.New(server.WithDisablePrintRoute(true))
@@ -134,10 +138,11 @@ func newMCPAuditEnv(t *testing.T) *mcpAudit {
 		Account:     admin.NewAccountHandler(users, mgr, ""),
 		Telegram:    admin.NewTelegramConfigHandler(ctx, tgStore, filepath.Join(dir, "tg.json"), nil),
 		GitHub:      admin.NewGitHubConfigHandler(ghStore, gh, ""),
+		GitLab:      admin.NewGitLabConfigHandler(glStore, gl, "", ""),
 		AppEnv:      admin.NewAppEnvHandler(apps, envStore),
 		AppArgs:     admin.NewAppArgsHandler(apps, argsStore),
 		AdminAPI:    admin.NewAdminAPIHandler(apps, q, tracker, cancel.NewCancelService(q)),
-		Releases:    admin.NewReleasesHandler(apps, gh),
+		Releases:    admin.NewReleasesHandler(apps, gh, gl),
 		ServiceUnit: admin.NewServiceUnitAdminHandler(apps, envStore, argsStore),
 		SystemLogs:  admin.NewSystemLogsHandler("auto-deploy.service"),
 		Proposals:   admin.NewProposalsHandler(services.Proposals, auth.NewReauth(users, 5, 15*time.Minute, nil)),

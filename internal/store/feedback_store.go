@@ -38,7 +38,7 @@ type FeedbackStore struct {
 	now func() time.Time
 }
 
-// NewFeedbackStore wraps db (the v3 migration creates the table).
+// NewFeedbackStore wraps db (the v4 migration creates the table).
 func NewFeedbackStore(db *sql.DB) *FeedbackStore { return &FeedbackStore{db: db, now: time.Now} }
 
 // Submit stores a note for the token, redacted. A repeat of the same (token, requestId) is not

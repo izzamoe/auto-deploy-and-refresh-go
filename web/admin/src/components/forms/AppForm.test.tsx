@@ -14,7 +14,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-const APP = { id: "a1", name: "web-api", serviceName: "web-api.service", githubRepo: "acme/web-api", binaryPath: "/opt/web-api/bin", artifactName: "web-api-linux", enabled: true, runAsUser: "", hardening: false, healthUrl: "", requireDigest: false, isSelf: false, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" };
+const APP = { id: "a1", name: "web-api", serviceName: "web-api.service", githubRepo: "acme/web-api", provider: "github", binaryPath: "/opt/web-api/bin", artifactName: "web-api-linux", enabled: true, runAsUser: "", hardening: false, healthUrl: "", requireDigest: false, isSelf: false, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" };
 const U = "/admin/api/v1";
 
 function routes(extra: Record<string, Handler> = {}): Record<string, Handler> {
@@ -147,6 +147,127 @@ describe("AppForm create (B55, FR-028, FR-076)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Buat aplikasi" }));
     expect(await screen.findByText("Nama variabel tidak valid: 1BAD")).toBeInTheDocument();
     expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+});
+
+describe("AppForm release provider (003)", () => {
+  const created = (over: object = {}) => ({ status: 201, body: { status: "created", app: { ...APP, id: "n1", name: "my-app", ...over }, webhookSecret: "S".repeat(40) } });
+  const posted = (api: ReturnType<typeof installFetch>) => api.calls.filter((c) => c.method === "POST" && c.path === `${U}/apps`).map((c) => c.body as Record<string, unknown>);
+
+  it("defaults to GitHub: the select shows GitHub, the repo field keeps its GitHub text and provider github is sent", async () => {
+    const api = installFetch(routes({ [`POST ${U}/apps`]: () => created() }));
+    mount();
+    await screen.findByLabelText("Nama aplikasi");
+    const select = screen.getByLabelText("Sumber rilis");
+    expect(select).toHaveValue("github");
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["GitHub", "GitLab"]);
+    expect(screen.getByLabelText("Repo GitHub")).toHaveAttribute("placeholder", "owner/repo");
+    expect(screen.getByText("Format pemilik/repo")).toBeInTheDocument();
+    fillCreate();
+    fireEvent.click(screen.getByRole("button", { name: "Buat aplikasi" }));
+    await screen.findByTestId("webhook-snippet");
+    expect(posted(api)[0]).toMatchObject({ provider: "github", githubRepo: "owner/repo" });
+    expect(screen.getByText(/Workflow GitHub Actions/)).toBeInTheDocument();
+  });
+
+  it("GitHub keeps owner/repo: a nested path is rejected client-side", async () => {
+    const api = installFetch(routes());
+    mount();
+    await screen.findByLabelText("Nama aplikasi");
+    fillCreate();
+    fireEvent.change(screen.getByLabelText("Repo GitHub"), { target: { value: "group/sub/project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buat aplikasi" }));
+    expect(await screen.findByText("Gunakan format pemilik/repo.")).toBeInTheDocument();
+    expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("choosing GitLab changes the repo label/hint, accepts a nested project path and sends provider gitlab with requireDigest false", async () => {
+    const api = installFetch(routes({ [`POST ${U}/apps`]: () => created({ provider: "gitlab", githubRepo: "group/sub/project" }) }));
+    mount();
+    await screen.findByLabelText("Nama aplikasi");
+    fillCreate();
+    fireEvent.change(screen.getByLabelText("Sumber rilis"), { target: { value: "gitlab" } });
+    const repo = screen.getByLabelText("Path proyek GitLab");
+    expect(repo).toHaveAttribute("placeholder", "group/project");
+    expect(screen.getByText("Path proyek GitLab, mis. group/project atau group/subgroup/project")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Repo GitHub")).toBeNull();
+    fireEvent.change(repo, { target: { value: "group/sub/project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buat aplikasi" }));
+    await screen.findByTestId("webhook-snippet");
+    expect(posted(api)).toHaveLength(1);
+    expect(posted(api)[0]).toMatchObject({ provider: "gitlab", githubRepo: "group/sub/project", requireDigest: false });
+    // The CI snippet follows the provider.
+    expect(screen.getByText(/Job GitLab CI/)).toBeInTheDocument();
+    expect(screen.getByTestId("webhook-gha-snippet").textContent).toContain("$CI_COMMIT_TAG");
+  });
+
+  it("GitLab: a path without a slash is rejected with the GitLab format message", async () => {
+    const api = installFetch(routes());
+    mount();
+    await screen.findByLabelText("Nama aplikasi");
+    fillCreate();
+    fireEvent.change(screen.getByLabelText("Sumber rilis"), { target: { value: "gitlab" } });
+    fireEvent.change(screen.getByLabelText("Path proyek GitLab"), { target: { value: "project" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buat aplikasi" }));
+    expect(await screen.findByText("Gunakan format grup/proyek (subgrup boleh: grup/subgrup/proyek).")).toBeInTheDocument();
+    expect(within(screen.getByTestId("form-errors")).getByRole("link", { name: "Path proyek GitLab" })).toHaveAttribute("href", "#f-repo");
+    expect(api.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("GitLab forces digest verification off and disables the switch, with a hint; back to GitHub it can be turned on", async () => {
+    const api = installFetch(routes({ [`POST ${U}/apps`]: () => created() }));
+    mount();
+    await screen.findByLabelText("Nama aplikasi");
+    fillCreate();
+    const digest = screen.getByRole("switch", { name: "Wajib verifikasi digest artefak" });
+    fireEvent.click(digest);
+    expect(digest).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByText("Tolak deploy bila rilis tidak menyediakan digest SHA-256 untuk aset.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Sumber rilis"), { target: { value: "gitlab" } });
+    expect(digest).toHaveAttribute("aria-checked", "false");
+    expect(digest).toBeDisabled();
+    expect(screen.getByText("Tidak tersedia untuk GitLab: rilis GitLab tidak menyertakan digest SHA-256 untuk asetnya.")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Sumber rilis"), { target: { value: "github" } });
+    expect(digest).toBeEnabled();
+    fireEvent.click(digest);
+    fireEvent.click(screen.getByRole("button", { name: "Buat aplikasi" }));
+    await screen.findByTestId("webhook-snippet");
+    expect(posted(api)[0]).toMatchObject({ provider: "github", requireDigest: true });
+  });
+
+  it("a server field error on provider is shown on the select (localized)", async () => {
+    installFetch(routes({ [`POST ${U}/apps`]: () => ({ status: 400, body: { status: "error", code: "validation_failed", error: "x", errors: [{ field: "provider", code: "validation_failed", message: "unknown provider" }] } }) }));
+    mount();
+    await screen.findByLabelText("Nama aplikasi");
+    fillCreate();
+    fireEvent.click(screen.getByRole("button", { name: "Buat aplikasi" }));
+    const select = screen.getByLabelText("Sumber rilis");
+    await waitFor(() => expect(select).toHaveAttribute("aria-invalid", "true"));
+    expect(screen.getByText("Pilih GitHub atau GitLab.")).toBeInTheDocument();
+    expect(screen.queryByText("unknown provider")).toBeNull();
+  });
+
+  it("editing a GitLab app prefills the provider and the path, and sends provider gitlab on save", async () => {
+    const GL = { ...APP, provider: "gitlab", githubRepo: "group/sub/project", requireDigest: false };
+    const api = installFetch(routes({ [`GET ${U}/apps/a1`]: () => ({ status: 200, body: { app: GL } }), [`PUT ${U}/apps/a1`]: () => ({ status: 200, body: { status: "updated", app: GL } }) }));
+    await edit();
+    expect(screen.getByLabelText("Sumber rilis")).toHaveValue("gitlab");
+    expect(screen.getByLabelText("Path proyek GitLab")).toHaveValue("group/sub/project");
+    expect(screen.getByRole("switch", { name: "Wajib verifikasi digest artefak" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    await waitFor(() => expect(puts(api, "")).toHaveLength(1));
+    expect(puts(api, "")[0].body).toMatchObject({ provider: "gitlab", githubRepo: "group/sub/project", requireDigest: false });
+    expect((await screen.findByTestId("webhook-ref-gha-snippet")).textContent).toContain("$CI_COMMIT_TAG");
+  });
+
+  it("editing an app saved before 003 (no provider field) shows GitHub and sends provider github", async () => {
+    const { provider: _p, ...legacy } = APP;
+    const api = installFetch(routes({ [`GET ${U}/apps/a1`]: () => ({ status: 200, body: { app: legacy } }) }));
+    await edit();
+    expect(screen.getByLabelText("Sumber rilis")).toHaveValue("github");
+    fireEvent.click(screen.getByRole("button", { name: "Simpan perubahan" }));
+    await waitFor(() => expect(puts(api, "")).toHaveLength(1));
+    expect(puts(api, "")[0].body).toMatchObject({ provider: "github", githubRepo: "acme/web-api" });
   });
 });
 

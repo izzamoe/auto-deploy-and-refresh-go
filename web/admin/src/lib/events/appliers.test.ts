@@ -130,6 +130,22 @@ describe("appliers: invalidations (active only, debounced)", () => {
     expect(t.fetches.slice(base).sort()).toEqual(['["app-env","a1"]', '["telegram"]', '["tokens"]']);
   });
 
+  it("settings.changed {section: gitlab} refetches only the active GitLab settings (003)", async () => {
+    const t = setup();
+    await t.active(queryKeys.github, { config: {} });
+    await t.active(queryKeys.gitlab, { baseUrl: "https://gitlab.com", tokenSet: false, tokenSource: "none" });
+    await t.active(queryKeys.telegram, { config: {} });
+    const base = t.count();
+    t.appliers.apply(ev("settings.changed", { seq: 1, topic: "settings", payload: { section: "gitlab" } }), { own: false });
+    await t.settle(INVALIDATE_DEBOUNCE_MS);
+    await t.settle(0);
+    expect(t.fetches.slice(base)).toEqual(['["gitlab"]']);
+    t.appliers.apply(ev("settings.changed", { seq: 2, topic: "settings", payload: { section: "gitlab" } }), { own: true });
+    await t.settle(INVALIDATE_DEBOUNCE_MS);
+    await t.settle(0);
+    expect(t.fetches.slice(base)).toEqual(['["gitlab"]']); // our own save: nothing
+  });
+
   it("an event caused by this tab (own origin) fetches nothing", async () => {
     const t = setup();
     await t.active(queryKeys.telegram, { config: {} });

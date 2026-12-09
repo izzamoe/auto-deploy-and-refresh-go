@@ -1,5 +1,5 @@
 // Sections of the admin (sidebar, bottom bar and the "More" dialog share them).
-import { ClipboardCheck, GitBranch, History, LayoutGrid, Rocket, ScrollText, Send, ShieldCheck, Tag, UserCog } from "lucide-react";
+import { ClipboardCheck, GitBranch, GitMerge, History, LayoutGrid, Rocket, ScrollText, Send, ShieldCheck, Tag, UserCog } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { MessageKey } from "@/i18n";
 
@@ -18,6 +18,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: "/apps/", label: "nav.apps", icon: Rocket, match: (p) => p.startsWith("/apps"), primary: true },
   { href: "/history/", label: "nav.history", icon: History, match: (p) => p.startsWith("/history"), primary: true },
   { href: "/settings/github/", label: "nav.github", icon: GitBranch, match: (p) => p.startsWith("/settings/github") },
+  { href: "/settings/gitlab/", label: "nav.gitlab", icon: GitMerge, match: (p) => p.startsWith("/settings/gitlab") },
   { href: "/settings/telegram/", label: "nav.telegram", icon: Send, match: (p) => p.startsWith("/settings/telegram") },
   { href: "/logs/", label: "nav.logs", icon: ScrollText, match: (p) => p.startsWith("/logs"), primary: true },
   { href: "/account/", label: "nav.account", icon: UserCog, match: (p) => p.startsWith("/account") },

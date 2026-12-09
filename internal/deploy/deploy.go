@@ -200,22 +200,28 @@ const maxArtifactBytes int64 = 100 * 1024 * 1024
 var errDeployCanceled = errors.New("deploy canceled at safe checkpoint")
 
 // ArtifactResolver resolves where and how to download an app's release
-// artifact. It is implemented by *github.Client: with a token configured it
-// returns an authenticated GitHub API asset URL plus auth headers (which works
-// for private repositories), otherwise the public browser download URL and no
-// headers. A nil resolver falls back to the public URL, keeping the
+// artifact from its provider ("github" or "gitlab"; "" = github). It is
+// implemented by *vcs.Resolver, which routes to the GitHub client (with a token:
+// an authenticated API asset URL plus auth headers, which works for private
+// repositories; without: the public browser download URL) or to the GitLab client
+// (the asset link resolved through the GitLab Releases API, with PRIVATE-TOKEN).
+// A nil resolver falls back to the public GitHub URL for GitHub apps, keeping the
 // unauthenticated public-repo path working with no extra dependencies.
 type ArtifactResolver interface {
-	ArtifactDownload(ctx context.Context, repo, tag, artifact string) (url string, headers map[string]string, err error)
+	ArtifactDownload(ctx context.Context, provider, repo, tag, artifact string) (url string, headers map[string]string, err error)
 }
 
-// resolveArtifactDownload asks resolver for the artifact URL and headers,
-// falling back to the public download URL when no resolver is supplied.
-func resolveArtifactDownload(ctx context.Context, resolver ArtifactResolver, repo, tag, artifact string) (string, map[string]string, error) {
+// resolveArtifactDownload asks resolver for the artifact URL and headers. With no
+// resolver a GitHub app falls back to the public download URL; any other provider
+// is an error — a GitLab app must never silently download from github.com.
+func resolveArtifactDownload(ctx context.Context, resolver ArtifactResolver, provider, repo, tag, artifact string) (string, map[string]string, error) {
 	if resolver == nil {
+		if p := store.NormalizeProvider(provider); p != store.ProviderGitHub {
+			return "", nil, fmt.Errorf("no artifact resolver configured for provider %q", p)
+		}
 		return fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", repo, tag, artifact), nil, nil
 	}
-	return resolver.ArtifactDownload(ctx, repo, tag, artifact)
+	return resolver.ArtifactDownload(ctx, store.NormalizeProvider(provider), repo, tag, artifact)
 }
 
 func downloadBinaryContext(ctx context.Context, url, tmpPath string, tracker *progress.ProgressTracker, appID string, client *http.Client, headers map[string]string, maxBytes int64) (store.DownloadSummary, error) {
@@ -339,10 +345,10 @@ func validateDownloadedArtifact(path string) error {
 	return nil
 }
 
-// DeployArtifact deploys app's release. The ArtifactResolver lets the download
-// authenticate against the GitHub API (required for assets in private
-// repositories); a nil resolver downloads from the public GitHub URL without
-// authentication.
+// DeployArtifact deploys app's release from the app's provider. The
+// ArtifactResolver resolves the download URL and authentication (required for
+// assets in private repositories); a nil resolver downloads a GitHub app from the
+// public GitHub URL without authentication and refuses any other provider.
 func DeployArtifact(app *store.App, jobID, tag string, tracker *progress.ProgressTracker, client *http.Client, control *cancel.CancelService, resolver ArtifactResolver) (store.DownloadSummary, error) {
 	return DeployArtifactContext(context.Background(), app, jobID, tag, tracker, client, control, resolver)
 }
@@ -360,7 +366,7 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	// FR-040 defense in depth: an app row written before validation existed (or by a
 	// path that skipped it) must not reach the filesystem or systemctl with an unsafe
 	// binary path, service name, repo or artifact name.
-	if errs := ValidateAppInput(AppInput{BinaryPath: app.BinaryPath, ServiceName: app.ServiceName, GithubRepo: app.GithubRepo, ArtifactName: app.ArtifactName, RunAsUser: app.RunAsUser, HealthURL: app.HealthURL}); len(errs) > 0 {
+	if errs := ValidateAppInput(AppInput{Provider: app.Provider, BinaryPath: app.BinaryPath, ServiceName: app.ServiceName, GithubRepo: app.GithubRepo, ArtifactName: app.ArtifactName, RunAsUser: app.RunAsUser, HealthURL: app.HealthURL}); len(errs) > 0 {
 		return store.DownloadSummary{}, WithFailureCode(FailAppInvalid, fmt.Errorf("edit app: %s is invalid (%s); this stored value predates input validation and must be corrected before the app can be deployed", errs[0].Field, errs[0].Message))
 	}
 
@@ -401,13 +407,13 @@ func DeployArtifactContext(parent context.Context, app *store.App, jobID, tag st
 	for waited := time.Duration(0); !fromCache; waited += artifactWaitInterval {
 		var url string
 		var headers map[string]string
-		url, headers, err = resolveArtifactDownload(downloadCtx, resolver, app.GithubRepo, tag, app.ArtifactName)
+		url, headers, err = resolveArtifactDownload(downloadCtx, resolver, app.Provider, app.GithubRepo, tag, app.ArtifactName)
 		if err != nil {
 			err = WithFailureCode(classifyFetch(err), fmt.Errorf("resolve artifact download: %w", err))
 		} else {
 			summary, err = downloadBinaryContext(downloadCtx, url, tmpPath, tracker, app.ID, client, headers, maxArtifactBytes)
 		}
-		if err == nil || !waitsForAsset(downloadCtx, resolver, app.GithubRepo, tag, app.ArtifactName, err, waited) {
+		if err == nil || !waitsForAsset(downloadCtx, resolver, app.Provider, app.GithubRepo, tag, app.ArtifactName, err, waited) {
 			break
 		}
 		slog.Info("release asset not uploaded yet; waiting", "job_id", jobID, "app", app.ID, "tag", tag, "waited", waited)

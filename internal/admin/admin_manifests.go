@@ -273,8 +273,8 @@ func (a *manifestSensitiveAction) Prepare(in ops.PrepareInput) (*ops.Prepared, e
 	}
 	upd := asUpdate(changes)
 	body := upd.merged(cur)
-	errs := validateAdminAPIAppRequest(body, false)
-	errs = append(errs, validateAdminAPIAppSettings(body)...)
+	errs := validateAdminAPIAppRequest(body, false, store.NormalizeProvider(cur.Provider))
+	errs = append(errs, validateAdminAPIAppSettings(body, store.NormalizeProvider(cur.Provider))...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}

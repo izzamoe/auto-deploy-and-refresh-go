@@ -46,7 +46,7 @@ type lateAssetResolver struct {
 	err     error
 }
 
-func (r *lateAssetResolver) ArtifactDownload(context.Context, string, string, string) (string, map[string]string, error) {
+func (r *lateAssetResolver) ArtifactDownload(context.Context, string, string, string, string) (string, map[string]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls++

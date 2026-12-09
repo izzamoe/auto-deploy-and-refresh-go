@@ -213,9 +213,9 @@ func (a *appCreateAction) Prepare(in ops.PrepareInput) (*ops.Prepared, error) {
 		return nil, err
 	}
 	body := p.request()
-	errs := validateAdminAPIAppRequest(body, false)
+	errs := validateAdminAPIAppRequest(body, false, store.ProviderGitHub)
 	errs = append(errs, validateAdminAPIAppConfig(body)...)
-	errs = append(errs, validateAdminAPIAppSettings(body)...)
+	errs = append(errs, validateAdminAPIAppSettings(body, store.ProviderGitHub)...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}
@@ -268,7 +268,7 @@ func (a *appCreateAction) Run(in ops.RunInput) (*ops.ActionResult, error) {
 	}
 	created, err := a.h.store.CreateWithConfig(store.CreateAppInput{
 		Name: body.Name, Secret: secret, BinaryPath: body.BinaryPath, ServiceName: body.ServiceName,
-		GithubRepo: body.GithubRepo, ArtifactName: body.ArtifactName, Args: body.Args, Settings: createSettings(body),
+		GithubRepo: body.GithubRepo, ArtifactName: body.ArtifactName, Args: body.Args, Settings: createSettings(body, store.ProviderGitHub), Provider: store.ProviderGitHub,
 	})
 	switch {
 	case errors.Is(err, store.ErrInvalidAppInput), errors.Is(err, store.ErrInvalidAppConfig):
@@ -440,8 +440,8 @@ func (a *appUpdateAction) Prepare(in ops.PrepareInput) (*ops.Prepared, error) {
 		return nil, ops.ErrNotFound
 	}
 	body := p.merged(cur)
-	errs := validateAdminAPIAppRequest(body, false)
-	errs = append(errs, validateAdminAPIAppSettings(body)...)
+	errs := validateAdminAPIAppRequest(body, false, store.NormalizeProvider(cur.Provider))
+	errs = append(errs, validateAdminAPIAppSettings(body, store.NormalizeProvider(cur.Provider))...)
 	if len(errs) > 0 {
 		return nil, fieldErrors(errs)
 	}
@@ -489,7 +489,7 @@ func (a *appUpdateAction) Run(in ops.RunInput) (*ops.ActionResult, error) {
 		return nil, &actionError{"not_found", ops.ErrNotFound}
 	}
 	body := p.merged(cur)
-	if err := a.h.updateAppWithOptionalSecret(in.AppID, body, cur.Enabled); err != nil {
+	if err := a.h.updateApp(in.AppID, body, store.NormalizeProvider(cur.Provider), cur.Enabled); err != nil {
 		switch {
 		case errors.Is(err, store.ErrInvalidAppInput):
 			return nil, &actionError{"validation_failed", err}

@@ -319,6 +319,8 @@ export const api = {
 
   getGitHub: (o?: Sig) => apiFetch<Ok<"getGitHubConfig">>("/github", o),
   saveGitHub: (body: Body<"saveGitHubConfig">) => apiFetch<Ok<"saveGitHubConfig">>("/github", { method: "POST", body }),
+  getGitLab: (o?: Sig) => apiFetch<Ok<"getGitLabConfig">>("/settings/gitlab", o),
+  saveGitLab: (body: Body<"saveGitLabConfig">) => apiFetch<Ok<"saveGitLabConfig">>("/settings/gitlab", { method: "PUT", body }),
   getTelegram: (o?: Sig) => apiFetch<Ok<"getTelegramConfig">>("/telegram", o),
   saveTelegram: (body: Body<"saveTelegramConfig">) => apiFetch<Ok<"saveTelegramConfig">>("/telegram", { method: "POST", body }),
   getSystemLogs: (lines?: number, o?: Sig) => apiFetch<Ok<"getSystemLogs">>("/system/logs", { query: { lines }, ...o }),

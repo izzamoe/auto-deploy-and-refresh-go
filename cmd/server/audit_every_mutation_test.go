@@ -20,6 +20,7 @@ import (
 	"github.com/izzamoe/auto-deploy/internal/cancel"
 	"github.com/izzamoe/auto-deploy/internal/deploy"
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/gitlab"
 	"github.com/izzamoe/auto-deploy/internal/mcp"
 	"github.com/izzamoe/auto-deploy/internal/ops"
 	"github.com/izzamoe/auto-deploy/internal/progress"
@@ -102,6 +103,9 @@ func newAuditEnv(t *testing.T) *auditEnv {
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	gh := github.NewClient("")
+	gl := gitlab.NewClient("", "")
+	glStore, err := store.NewGitLabConfigStore(db)
+	must(t, err)
 	h := server.New(server.WithDisablePrintRoute(true))
 	admin.SetupMiddlewareWithOptions(h, admin.SecurityHeadersConfig{})
 	pass := func(ctx context.Context, c *app.RequestContext) { c.Next(ctx) }
@@ -113,10 +117,11 @@ func newAuditEnv(t *testing.T) *auditEnv {
 		Account:     admin.NewAccountHandler(users, mgr, ""),
 		Telegram:    admin.NewTelegramConfigHandler(ctx, tgStore, filepath.Join(dir, "tg.json"), nil),
 		GitHub:      admin.NewGitHubConfigHandler(ghStore, gh, ""),
+		GitLab:      admin.NewGitLabConfigHandler(glStore, gl, "", ""),
 		AppEnv:      admin.NewAppEnvHandler(apps, envStore),
 		AppArgs:     admin.NewAppArgsHandler(apps, argsStore),
 		AdminAPI:    admin.NewAdminAPIHandler(apps, q, tracker, cancelSvc),
-		Releases:    admin.NewReleasesHandler(apps, gh),
+		Releases:    admin.NewReleasesHandler(apps, gh, gl),
 		ServiceUnit: admin.NewServiceUnitAdminHandler(apps, envStore, argsStore),
 		SystemLogs:  admin.NewSystemLogsHandler("auto-deploy.service"),
 		Proposals:   admin.NewProposalsHandler(ops.NewProposals(ops.ProposalsConfig{Store: proposalStore, Apps: apps}), auth.NewReauth(users, 5, 15*time.Minute, nil)),

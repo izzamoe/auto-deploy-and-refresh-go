@@ -39,7 +39,7 @@ func openDB(t *testing.T) *sql.DB {
 
 type fixedResolver struct{ url string }
 
-func (r fixedResolver) ArtifactDownload(ctx context.Context, repo, tag, artifact string) (string, map[string]string, error) {
+func (r fixedResolver) ArtifactDownload(ctx context.Context, provider, repo, tag, artifact string) (string, map[string]string, error) {
 	return r.url, nil, nil
 }
 

@@ -32,7 +32,7 @@ type ConfigVersion struct {
 // ConfigVersionStore keeps the app_config_versions table (003 K, FR-049, FR-050).
 type ConfigVersionStore struct{ db *sql.DB }
 
-// NewConfigVersionStore wraps db and makes sure the table exists (the v3 migration creates the
+// NewConfigVersionStore wraps db and makes sure the table exists (the v4 migration creates the
 // same table; creating it here is idempotent).
 func NewConfigVersionStore(db *sql.DB) (*ConfigVersionStore, error) {
 	if _, err := db.Exec(appConfigVersionsDDL); err != nil {

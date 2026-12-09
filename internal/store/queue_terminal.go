@@ -35,8 +35,8 @@ type TerminalUpdate struct {
 // artifact_sha256/verified, download stats) and then notifies the observers (JobFinished).
 // changed=false: the job had already ended (the cancel service did it) and nothing is told.
 func (q *DeployQueue) MarkTerminal(u TerminalUpdate) (changed bool, err error) {
-	if c := q.cols(); !c.v1 || !c.v2 {
-		// A database without the v1/v2 columns (only tests of v1.18.0 code): the v1 end.
+	if c := q.cols(); !c.v1 || !c.v3 {
+		// A database without the v1/v3 columns (only tests of v1.18.0 code): the v1 end.
 		if err := q.MarkDone(u.ID, u.Status == "succeeded", u.ErrorMsg, u.Summary); err != nil {
 			return false, err
 		}
@@ -80,11 +80,11 @@ func (q *DeployQueue) MarkTerminal(u TerminalUpdate) (changed bool, err error) {
 	return true, nil
 }
 
-// jobColumns reports which 003 job columns exist: a queue opened without store.Migrate
+// jobColumns reports which job columns exist (finished_at: migration v1; started_at: migration v3, 003 phase 1): a queue opened without store.Migrate
 // (tests of v1.18.0 code) has neither. Positive answers are cached (columns never vanish);
 // a negative one is checked again next time. Call it OUTSIDE a transaction: the database
 // has a single connection.
-type jobColumns struct{ v1, v2 bool }
+type jobColumns struct{ v1, v3 bool }
 
 func (q *DeployQueue) cols() jobColumns {
 	if c := q.colsCache.Load(); c != nil {
@@ -103,18 +103,18 @@ func (q *DeployQueue) cols() jobColumns {
 			case "finished_at":
 				c.v1 = true
 			case "started_at":
-				c.v2 = true
+				c.v3 = true
 			}
 		}
 	}
-	if c.v1 && c.v2 {
+	if c.v1 && c.v3 {
 		q.colsCache.Store(&c)
 	}
 	return c
 }
 
 func (c jobColumns) startedAt() string {
-	if c.v2 {
+	if c.v3 {
 		return ", started_at = CURRENT_TIMESTAMP"
 	}
 	return ""
@@ -149,7 +149,7 @@ func (q *DeployQueue) NotifyJobCanceled(id string) {
 // before telling the observers. A database without the 003 columns ignores it. Call it
 // outside a transaction.
 func (q *DeployQueue) SetJobOutcome(id, failureCode, phaseAtEnd string, rolledBack bool) error {
-	if c := q.cols(); !c.v1 || !c.v2 {
+	if c := q.cols(); !c.v1 || !c.v3 {
 		return nil
 	}
 	_, err := q.db.Exec(
@@ -166,7 +166,7 @@ func (q *DeployQueue) SetJobOutcome(id, failureCode, phaseAtEnd string, rolledBa
 // (failure code canceled, phase queued) when the 003 columns exist, else "". Call it
 // outside a transaction.
 func (q *DeployQueue) CanceledPendingSQL() string {
-	if c := q.cols(); c.v1 && c.v2 {
+	if c := q.cols(); c.v1 && c.v3 {
 		return ", failure_code = 'canceled', phase_at_end = 'queued'"
 	}
 	return ""
@@ -178,7 +178,7 @@ func (q *DeployQueue) CanceledPendingSQL() string {
 // outside a transaction.
 func (q *DeployQueue) CancelPendingOfDisabledApp(appID string) ([]string, error) {
 	extra := q.cols().finishedAt()
-	if c := q.cols(); c.v1 && c.v2 {
+	if c := q.cols(); c.v1 && c.v3 {
 		extra += ", failure_code = 'app_disabled', phase_at_end = 'queued'"
 	}
 	rows, err := q.db.Query(

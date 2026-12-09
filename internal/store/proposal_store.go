@@ -72,7 +72,7 @@ type ProposalFilter struct {
 // ProposalStore persists proposals.
 type ProposalStore struct{ db *sql.DB }
 
-// NewProposalStore creates the table when it is missing (migration v3 is the source of the
+// NewProposalStore creates the table when it is missing (migration v4 is the source of the
 // definition) and returns the store.
 func NewProposalStore(db *sql.DB) (*ProposalStore, error) {
 	for _, stmt := range []string{

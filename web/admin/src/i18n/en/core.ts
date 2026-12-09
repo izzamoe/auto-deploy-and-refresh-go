@@ -4,7 +4,7 @@ import type { idCore } from "../id/core";
 
 export const enCore: Record<keyof typeof idCore, string> = {
   "app.name": "auto-deploy",
-  "app.tagline": "Automatic GitHub release deployments",
+  "app.tagline": "Automatic GitHub and GitLab release deployments",
   "common.save": "Save",
   "common.cancel": "Cancel",
   "common.delete": "Delete",
@@ -31,6 +31,7 @@ export const enCore: Record<keyof typeof idCore, string> = {
   "nav.apps": "Apps",
   "nav.history": "History",
   "nav.github": "GitHub",
+  "nav.gitlab": "GitLab",
   "nav.telegram": "Telegram",
   "nav.logs": "System logs",
   "nav.account": "Account",
@@ -110,7 +111,7 @@ export const enCore: Record<keyof typeof idCore, string> = {
   "error.not_found": "Not found.",
   "error.duplicate": "An entry with the same value already exists.",
   "error.queue_full": "The deploy queue is full. Try again later.",
-  "error.upstream_error": "GitHub is unreachable or rejected the request.",
+  "error.upstream_error": "The release provider (GitHub or GitLab) is unreachable or rejected the request.",
   "error.artifact_digest_mismatch": "The artifact checksum does not match; the deploy was stopped.",
   "error.artifact_arch_mismatch": "The artifact architecture does not match this server.",
   "error.internal_error": "A server error occurred.",

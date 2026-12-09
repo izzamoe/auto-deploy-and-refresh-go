@@ -1,58 +1,81 @@
 package store
 
 import (
-	"strings"
 	"testing"
 )
 
-// Migration v4 (003 phase 3, data-model §1.10-§1.12): per-app startup/soak/staging
-// columns, manifest plans and outgoing webhooks. Expand-only: columns with defaults
-// and new tables, so the earlier binaries keep working on the migrated database.
+// Migration v4 (003 phase 2; data-model §1.6-§1.9 calls it v3, numbered before the
+// merge with the release-provider v2 of PR #4): proposals, app config versions,
+// the release cache and agent feedback. Expand-only: new tables and indexes, nothing
+// existing is touched, so the v1.18.0, the release-provider (PR #4) and the phase-1
+// binaries keep working.
 
-func TestMigrateV4_ColumnsTablesAndDefaults(t *testing.T) {
+func TestMigrateV4_TablesAndDefaults(t *testing.T) {
 	db := newHeadDB(t)
-	// A row written by the v1.18.0 binary (its exact INSERT) before the upgrade.
-	mustExec(t, db, `INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name) VALUES ('a-old', 'old', 'wh-old', '/opt/old/old', 'old.service', 'o/r', 'old')`)
 	if err := Migrate(db); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	if !hasMigration(t, db, 4) {
 		t.Fatal("migration v4 is not applied")
 	}
-	checkColumns(t, db, "apps", []colWant{
-		{name: "startup_timeout_sec", typ: "INTEGER", notNull: true, dflt: "30"},
-		{name: "soak_sec", typ: "INTEGER", notNull: true, dflt: "0"},
-		{name: "staging_app_id", typ: "TEXT", notNull: true, dflt: "''"},
-		{name: "require_staging_pass", typ: "INTEGER", notNull: true, dflt: "0"},
-	})
-	checkColumns(t, db, "manifest_plans", []colWant{
+	checkColumns(t, db, "proposals", []colWant{
 		{name: "id", typ: "TEXT", pk: true},
+		{name: "action", typ: "TEXT", notNull: true},
 		{name: "app_id", typ: "TEXT", notNull: true, dflt: "''"},
-		{name: "manifest_yaml", typ: "TEXT", notNull: true},
-		{name: "changes_json", typ: "TEXT", notNull: true},
+		{name: "params_json", typ: "TEXT", notNull: true},
+		{name: "secret_payload", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "reason", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "action_hash", typ: "TEXT", notNull: true},
 		{name: "state_fingerprint", typ: "TEXT", notNull: true},
-		{name: "created_by_token", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "class", typ: "TEXT", notNull: true},
+		{name: "status", typ: "TEXT", notNull: true, dflt: "'pending'"},
+		{name: "created_by_token", typ: "TEXT", notNull: true},
 		{name: "created_at", typ: "DATETIME", notNull: true, dflt: "CURRENT_TIMESTAMP"},
 		{name: "expires_at", typ: "DATETIME", notNull: true},
-		{name: "applied_at", typ: "DATETIME"},
+		{name: "decided_by_user", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "decided_at", typ: "DATETIME"},
+		{name: "reauth_at", typ: "DATETIME"},
+		{name: "executed_at", typ: "DATETIME"},
+		{name: "result_json", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "failure_code", typ: "TEXT", notNull: true, dflt: "''"},
 	})
-	checkColumns(t, db, "outgoing_webhooks", []colWant{
-		{name: "id", typ: "TEXT", pk: true},
-		{name: "url", typ: "TEXT", notNull: true},
-		{name: "secret", typ: "TEXT", notNull: true},
-		{name: "events", typ: "TEXT", notNull: true, dflt: `'["deploy.finished","proposal.created","crashloop.detected"]'`},
-		{name: "enabled", typ: "INTEGER", notNull: true, dflt: "1"},
+	checkColumns(t, db, "app_config_versions", []colWant{
+		{name: "id", typ: "INTEGER", pk: true},
+		{name: "app_id", typ: "TEXT", notNull: true},
 		{name: "created_at", typ: "DATETIME", notNull: true, dflt: "CURRENT_TIMESTAMP"},
-		{name: "last_status", typ: "INTEGER", notNull: true, dflt: "0"},
-		{name: "last_error", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "env_json", typ: "TEXT", notNull: true},
+		{name: "flags_json", typ: "TEXT", notNull: true},
+		{name: "args_json", typ: "TEXT", notNull: true},
+		{name: "unit_sha256", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "source", typ: "TEXT", notNull: true},
+		{name: "job_id", typ: "TEXT", notNull: true, dflt: "''"},
 	})
-	var startup, soak, req int
-	var staging string
-	if err := db.QueryRow(`SELECT startup_timeout_sec, soak_sec, staging_app_id, require_staging_pass FROM apps WHERE id = 'a-old'`).Scan(&startup, &soak, &staging, &req); err != nil {
-		t.Fatal(err)
+	checkColumns(t, db, "release_cache", []colWant{
+		{name: "app_id", typ: "TEXT", notNull: true, pk: true},
+		{name: "tag", typ: "TEXT", notNull: true, pk: true},
+		{name: "sha256", typ: "TEXT", notNull: true},
+		{name: "size_bytes", typ: "INTEGER", notNull: true},
+		{name: "path", typ: "TEXT", notNull: true},
+		{name: "created_at", typ: "DATETIME", notNull: true, dflt: "CURRENT_TIMESTAMP"},
+		{name: "last_used_at", typ: "DATETIME", notNull: true, dflt: "CURRENT_TIMESTAMP"},
+	})
+	checkColumns(t, db, "agent_feedback", []colWant{
+		{name: "id", typ: "INTEGER", pk: true},
+		{name: "token_id", typ: "TEXT", notNull: true},
+		{name: "request_id", typ: "TEXT", notNull: true, dflt: "''"},
+		{name: "text", typ: "TEXT", notNull: true},
+		{name: "created_at", typ: "DATETIME", notNull: true, dflt: "CURRENT_TIMESTAMP"},
+	})
+	for table, idx := range map[string]string{
+		"proposals":           "idx_proposals_status",
+		"app_config_versions": "idx_app_config_versions_app",
+	} {
+		if !indexNames(t, db, table)[idx] {
+			t.Errorf("index %s on %s is missing", idx, table)
+		}
 	}
-	if startup != 30 || soak != 0 || staging != "" || req != 0 {
-		t.Fatalf("existing app row after v4 = (%d, %d, %q, %d), want (30, 0, \"\", 0)", startup, soak, staging, req)
+	if !indexNames(t, db, "proposals")["idx_proposals_app"] {
+		t.Error("index idx_proposals_app is missing")
 	}
 	var name string
 	if err := db.QueryRow(`SELECT name FROM schema_migrations WHERE version = 4`).Scan(&name); err != nil || name == "" {
@@ -60,17 +83,31 @@ func TestMigrateV4_ColumnsTablesAndDefaults(t *testing.T) {
 	}
 }
 
-// TestMigrateV4_OldQueriesStillWork: the SQL of the previous binaries runs on a v4
-// database and a v3-only registry ignores v4 and records nothing.
+// TestMigrateV4_FeedbackDedupe: UNIQUE (token_id, request_id) is the dedup key of feedback.
+func TestMigrateV4_FeedbackDedupe(t *testing.T) {
+	db := newHeadDB(t)
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, db, `INSERT INTO agent_feedback (token_id, request_id, text) VALUES ('t1', 'r1', 'a')`)
+	if _, err := db.Exec(`INSERT INTO agent_feedback (token_id, request_id, text) VALUES ('t1', 'r1', 'b')`); err == nil {
+		t.Fatal("a second feedback row with the same (token_id, request_id) was accepted")
+	}
+}
+
+// TestMigrateV4_OldQueriesStillWork: the SQL of the previous binaries (v1.18.0 and
+// phase 1) runs on a v4 database; a v3-only registry ignores v4 and records nothing.
 func TestMigrateV4_OldQueriesStillWork(t *testing.T) {
 	db := newHeadDB(t)
 	if err := Migrate(db); err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, db, `INSERT INTO apps (id, name, webhook_secret_hash, binary_path, service_name, github_repo, artifact_name) VALUES ('a1', 'app', 'wh1', '/opt/a/a', 'a.service', 'o/r', 'a')`)
-	mustExec(t, db, `UPDATE apps SET run_as_user = 'svc', hardening = 1, health_url = '', require_digest = 1, updated_at = CURRENT_TIMESTAMP WHERE id = 'a1'`)
-	if rows := scanAll(t, db, `SELECT id, name FROM apps`); len(rows) != 1 {
-		t.Fatalf("apps after v4: %d rows, want 1", len(rows))
+	mustExec(t, db, `INSERT INTO deploy_jobs (id, seq, app_id, tag, status, trigger_type) VALUES ('j1', (SELECT COALESCE(MAX(seq), 0) + 1 FROM deploy_jobs), 'a1', 'v1', 'pending', 'webhook')`)
+	mustExec(t, db, `UPDATE deploy_jobs SET status = 'in_progress', updated_at = CURRENT_TIMESTAMP WHERE id = 'j1'`)
+	mustExec(t, db, `UPDATE deploy_jobs SET status = 'succeeded', updated_at = CURRENT_TIMESTAMP WHERE id = 'j1' AND status IN ('in_progress', 'cancel_requested')`)
+	if rows := scanAll(t, db, `SELECT id, app_id, tag, status FROM deploy_jobs ORDER BY seq DESC`); len(rows) != 1 {
+		t.Fatalf("history after v4: %d rows, want 1", len(rows))
 	}
 	before := appliedMigrations(t, db)
 	if len(before) < 4 {
@@ -84,160 +121,23 @@ func TestMigrateV4_OldQueriesStillWork(t *testing.T) {
 	}
 }
 
-// TestMigrateV4_IdempotentAndPartialResume: a second run changes nothing and a
-// database that already has some v4 columns (a store ran before Migrate) completes.
-func TestMigrateV4_IdempotentAndPartialResume(t *testing.T) {
+// TestMigrateV4_PartialResume: an interrupted earlier attempt left some v4 tables; v4
+// completes and records itself.
+func TestMigrateV4_PartialResume(t *testing.T) {
 	db := newHeadDB(t)
-	// NewAppStore (in newHeadDB) already adds the columns: Migrate must find them.
+	if err := migrateWith(db, migrations[:3]); err != nil {
+		t.Fatalf("v1..v3: %v", err)
+	}
+	mustExec(t, db, `CREATE TABLE IF NOT EXISTS release_cache (app_id TEXT NOT NULL, tag TEXT NOT NULL, sha256 TEXT NOT NULL, size_bytes INTEGER NOT NULL, path TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, last_used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (app_id, tag))`)
 	if err := Migrate(db); err != nil {
-		t.Fatal(err)
+		t.Fatalf("Migrate on a partially migrated v4 DB: %v", err)
 	}
-	if err := Migrate(db); err != nil {
-		t.Fatalf("second Migrate: %v", err)
+	if !hasMigration(t, db, 4) {
+		t.Fatal("migration v4 is not recorded")
 	}
-	if n := len(appliedMigrations(t, db)); n != len(migrations) {
-		t.Fatalf("applied %d migrations, registry has %d", n, len(migrations))
-	}
-}
-
-// ---- AppStore: the four per-app policy columns ----
-
-func TestAppPolicy_DefaultsOnCreate(t *testing.T) {
-	db := newHeadDB(t)
-	s, err := NewAppStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := s.Create("web", "secret-1", "/opt/web/web", "web.service", "o/web", "web")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.StartupTimeoutSec != 30 || a.SoakSec != 0 || a.StagingAppID != "" || a.RequireStagingPass {
-		t.Fatalf("defaults = %+v, want 30/0/''/false", a)
-	}
-}
-
-func TestAppPolicy_UpdateRoundTripsThroughEveryRead(t *testing.T) {
-	db := newHeadDB(t)
-	s, err := NewAppStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, _ := s.Create("web", "secret-1", "/opt/web/web", "web.service", "o/web", "web")
-	stg, _ := s.Create("stg", "secret-2", "/opt/stg/stg", "stg.service", "o/stg", "stg")
-	want := AppPolicy{StartupTimeoutSec: 60, SoakSec: 120, StagingAppID: stg.ID, RequireStagingPass: true}
-	if err := s.UpdatePolicy(a.ID, want); err != nil {
-		t.Fatalf("UpdatePolicy: %v", err)
-	}
-	got := func(label string, app App) {
-		t.Helper()
-		if app.StartupTimeoutSec != 60 || app.SoakSec != 120 || app.StagingAppID != stg.ID || !app.RequireStagingPass {
-			t.Errorf("%s: policy = (%d, %d, %q, %v), want (60, 120, %q, true)", label, app.StartupTimeoutSec, app.SoakSec, app.StagingAppID, app.RequireStagingPass, stg.ID)
+	for _, table := range []string{"proposals", "app_config_versions", "agent_feedback"} {
+		if len(tableColumns(t, db, table)) == 0 {
+			t.Errorf("table %s is missing after resume", table)
 		}
-	}
-	g, err := s.Get(a.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got("Get", *g)
-	list, err := s.List()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, x := range list {
-		if x.ID == a.ID {
-			got("List", x)
-		}
-	}
-	withLast, err := s.ListWithLastDeploy()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, x := range withLast {
-		if x.ID == a.ID {
-			got("ListWithLastDeploy", x.App)
-		}
-	}
-	// The webhook hot path (secret-hash cache) must see it too.
-	hot, err := s.GetBySecretHash(HashSecret("secret-1"))
-	if err != nil || hot == nil {
-		t.Fatalf("GetBySecretHash: %v %v", hot, err)
-	}
-	got("GetBySecretHash", *hot)
-	// UpdateSettings (the older four settings) must not reset the new columns.
-	if err := s.UpdateSettings(a.ID, AppSettings{RunAsUser: "svc", Hardening: true}); err != nil {
-		t.Fatal(err)
-	}
-	g, _ = s.Get(a.ID)
-	got("after UpdateSettings", *g)
-}
-
-func TestAppPolicy_Validation(t *testing.T) {
-	db := newHeadDB(t)
-	s, err := NewAppStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, _ := s.Create("web", "secret-1", "/opt/web/web", "web.service", "o/web", "web")
-	cases := []struct {
-		name string
-		p    AppPolicy
-	}{
-		{"startup below 5", AppPolicy{StartupTimeoutSec: 4}},
-		{"startup above 300", AppPolicy{StartupTimeoutSec: 301}},
-		{"soak negative", AppPolicy{StartupTimeoutSec: 30, SoakSec: -1}},
-		{"soak above 600", AppPolicy{StartupTimeoutSec: 30, SoakSec: 601}},
-		{"require pass without staging", AppPolicy{StartupTimeoutSec: 30, RequireStagingPass: true}},
-		{"staging is itself", AppPolicy{StartupTimeoutSec: 30, StagingAppID: a.ID}},
-	}
-	for _, c := range cases {
-		err := s.UpdatePolicy(a.ID, c.p)
-		if err == nil {
-			t.Errorf("%s: accepted %+v", c.name, c.p)
-			continue
-		}
-		if !strings.Contains(err.Error(), "policy") {
-			t.Errorf("%s: error %q does not say which setting is wrong", c.name, err)
-		}
-	}
-	g, _ := s.Get(a.ID)
-	if g.StartupTimeoutSec != 30 || g.SoakSec != 0 {
-		t.Fatalf("a refused update changed the row: %+v", g)
-	}
-	for _, ok := range []AppPolicy{
-		{StartupTimeoutSec: 5}, {StartupTimeoutSec: 300, SoakSec: 600}, {StartupTimeoutSec: 30, SoakSec: 0},
-	} {
-		if err := s.UpdatePolicy(a.ID, ok); err != nil {
-			t.Errorf("rejected valid %+v: %v", ok, err)
-		}
-	}
-}
-
-func TestAppPolicy_CreateWritesPolicyInTheSameTransaction(t *testing.T) {
-	db := newHeadDB(t)
-	s, err := NewAppStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := s.CreateWithConfig(CreateAppInput{
-		Name: "web", Secret: "secret-1", BinaryPath: "/opt/web/web", ServiceName: "web.service",
-		GithubRepo: "o/web", ArtifactName: "web",
-		Policy: &AppPolicy{StartupTimeoutSec: 90, SoakSec: 30},
-	})
-	if err != nil {
-		t.Fatalf("CreateWithConfig: %v", err)
-	}
-	if a.StartupTimeoutSec != 90 || a.SoakSec != 30 {
-		t.Fatalf("policy of the created app = %d/%d, want 90/30", a.StartupTimeoutSec, a.SoakSec)
-	}
-	if _, err := s.CreateWithConfig(CreateAppInput{
-		Name: "bad", Secret: "secret-2", BinaryPath: "/opt/bad/bad", ServiceName: "bad.service",
-		GithubRepo: "o/bad", ArtifactName: "bad", Policy: &AppPolicy{StartupTimeoutSec: 1},
-	}); err == nil {
-		t.Fatal("an invalid policy created an app")
-	}
-	list, _ := s.List()
-	if len(list) != 1 {
-		t.Fatalf("a refused create left %d apps, want 1", len(list))
 	}
 }

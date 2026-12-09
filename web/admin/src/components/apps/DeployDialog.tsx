@@ -1,7 +1,7 @@
 "use client";
 
-// Manual deploy: pick a release from GitHub or, when the list is unavailable/empty, type the
-// tag. Loaded on demand (next/dynamic); the releases query only runs while the dialog is open.
+// Manual deploy: pick a release of the app's provider (GitHub or GitLab) or, when the list is
+// unavailable/empty, type the tag. Loaded on demand (next/dynamic); the releases query only runs while the dialog is open.
 import "@/i18n/id/apps";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -13,17 +13,21 @@ import { Label } from "@/components/ui/label";
 import { useI18n } from "@/i18n";
 import { api, describeError } from "@/lib/api/client";
 import { useEventsFresh } from "@/lib/events/provider";
+import { PROVIDER_LABEL } from "@/lib/providers";
+import type { Provider } from "@/lib/providers";
 import { invalidateAfterJob, queryKeys } from "@/lib/query";
 
 interface Props {
   appId: string;
   appName: string;
+  /** The app's release provider (named when its release list is unavailable). */
+  provider?: Provider;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onQueued: (tag: string) => void;
 }
 
-export function DeployDialog({ appId, appName, open, onOpenChange, onQueued }: Props) {
+export function DeployDialog({ appId, appName, provider = "github", open, onOpenChange, onQueued }: Props) {
   const i18n = useI18n();
   const { t } = i18n;
   const client = useQueryClient();
@@ -60,7 +64,7 @@ export function DeployDialog({ appId, appName, open, onOpenChange, onQueued }: P
       <DialogContent className="rounded-card">
         <DialogHeader>
           <DialogTitle>{t("apps.deployDialog.title", { name: appName })}</DialogTitle>
-          <DialogDescription>{manual ? t("apps.deployDialog.manualHint") : t("apps.deployDialog.tag")}</DialogDescription>
+          <DialogDescription>{manual ? t("apps.deployDialog.manualHint", { provider: PROVIDER_LABEL[provider] }) : t("apps.deployDialog.tag")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} className="space-y-4">
           <div className="space-y-1.5">

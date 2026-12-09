@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// auditLogDDL and auditLogIndexes are the audit_log table of migration v2 (data-model
+// auditLogDDL and auditLogIndexes are the audit_log table of migration v3 (data-model
 // §1.3); the store constructor runs the same statements so it also works before Migrate.
 const auditLogDDL = `CREATE TABLE IF NOT EXISTS audit_log (
 		id            INTEGER PRIMARY KEY AUTOINCREMENT,

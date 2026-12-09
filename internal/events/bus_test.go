@@ -3,6 +3,7 @@ package events
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -179,6 +180,13 @@ func TestBus_NoDuplicateBetweenReplayAndLive(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < total; i++ {
+				// Test-side backpressure: total exceeds ClientQueueSize, so a drainer
+				// starved by a loaded scheduler (go test ./... runs packages in
+				// parallel) would overflow the queue and void the round. Yield while it
+				// is nearly full; publishing still races the Subscribe below.
+				for spin := time.Now(); len(c.queue) >= ClientQueueSize-8 && time.Since(spin) < 2*time.Second; {
+					runtime.Gosched()
+				}
 				if _, err := b.Publish(Event{Topic: TopicApps, Type: "fixture", AppID: "x"}); err != nil {
 					t.Error(err)
 					return

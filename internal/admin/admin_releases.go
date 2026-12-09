@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/izzamoe/auto-deploy/internal/github"
+	"github.com/izzamoe/auto-deploy/internal/gitlab"
 	"github.com/izzamoe/auto-deploy/internal/store"
 
 	"github.com/cloudwego/hertz/pkg/app"
@@ -38,6 +40,26 @@ func releasesErrorMessage(err error) string {
 	}
 }
 
+// gitlabReleasesErrorMessage is releasesErrorMessage for a GitLab app: the same
+// safety rules (status code only, never err.Error()), with GitLab's own hints.
+func gitlabReleasesErrorMessage(err error) string {
+	var statusErr *gitlab.StatusError
+	if !errors.As(err, &statusErr) {
+		return "Failed to fetch releases from GitLab"
+	}
+	switch statusErr.StatusCode {
+	case 401:
+		return "GitLab returned 401 (unauthorized): the configured GitLab token is missing, invalid or expired."
+	case 403:
+		return "GitLab returned 403 (forbidden): the GitLab token lacks the read_api scope or access to this project."
+	case 404:
+		return "GitLab returned 404: the project was not found, or it is private and the GitLab token cannot access it. " +
+			"Check the project path (group/project) and the GitLab base URL, and give the token the read_api scope with at least Reporter access to the project."
+	default:
+		return fmt.Sprintf("GitLab returned status %d while fetching releases.", statusErr.StatusCode)
+	}
+}
+
 // releaseLister is the minimal surface ReleasesHandler needs from a GitHub
 // releases client. Defined here (rather than depending on *github.Client
 // directly) so tests can inject a fake without hitting the network.
@@ -45,12 +67,20 @@ type releaseLister interface {
 	ListReleases(ctx context.Context, owner, repo string) ([]github.Release, error)
 }
 
-// ReleasesHandler serves the list of GitHub release tags available for an
-// app's configured repo, filtered to releases that actually contain the
-// app's expected artifact.
+// gitlabReleaseLister is the same surface for a GitLab releases client
+// (*gitlab.Client); repo is the full project path.
+type gitlabReleaseLister interface {
+	ListReleases(ctx context.Context, repo string) ([]gitlab.Release, error)
+}
+
+// ReleasesHandler serves the list of release tags available for an app's
+// configured repo on its provider (GitHub or GitLab), filtered to releases that
+// actually contain the app's expected artifact.
 type ReleasesHandler struct {
 	store  *store.AppStore
 	lister releaseLister
+	// gitlab lists releases of apps whose provider is gitlab; nil = not configured.
+	gitlab gitlabReleaseLister
 	// queue tells whether an app has a job newer than the last one this handler saw: then
 	// the cached release list of its repo is expired (specs/002 FR-010).
 	queue   *store.DeployQueue
@@ -63,6 +93,11 @@ type releaseExpirer interface {
 	ExpireReleases(owner, repo string)
 }
 
+// gitlabReleaseExpirer is implemented by *gitlab.Client.
+type gitlabReleaseExpirer interface {
+	ExpireReleases(repo string)
+}
+
 // SetDeployQueue lets the handler expire the cached releases of an app's repo once a new
 // job of the app was created (a new release is the usual reason for one).
 func (h *ReleasesHandler) SetDeployQueue(q *store.DeployQueue) {
@@ -71,11 +106,10 @@ func (h *ReleasesHandler) SetDeployQueue(q *store.DeployQueue) {
 	h.seenMu.Unlock()
 }
 
-// expireIfNewJob expires the cached release list of the app's repo when the app got a job
-// since the previous request for its releases.
-func (h *ReleasesHandler) expireIfNewJob(appID, owner, repo string) {
-	exp, ok := h.lister.(releaseExpirer)
-	if !ok {
+// expireIfNewJob calls expire (which expires the cached release list of the app's
+// repo) when the app got a job since the previous request for its releases.
+func (h *ReleasesHandler) expireIfNewJob(appID string, expire func()) {
+	if expire == nil {
 		return
 	}
 	h.seenMu.Lock()
@@ -97,12 +131,14 @@ func (h *ReleasesHandler) expireIfNewJob(appID, owner, repo string) {
 	h.seenJob[appID] = newest
 	h.seenMu.Unlock()
 	if !seen || prev != newest {
-		exp.ExpireReleases(owner, repo)
+		expire()
 	}
 }
 
-func NewReleasesHandler(store *store.AppStore, lister releaseLister) *ReleasesHandler {
-	return &ReleasesHandler{store: store, lister: lister}
+// NewReleasesHandler creates the handler with the GitHub lister and the GitLab
+// lister (nil when GitLab is not wired; a GitLab app then gets a 502 naming GitLab).
+func NewReleasesHandler(store *store.AppStore, lister releaseLister, gitlabLister gitlabReleaseLister) *ReleasesHandler {
+	return &ReleasesHandler{store: store, lister: lister, gitlab: gitlabLister}
 }
 
 // ListAppReleasesHertz handles GET /admin/api/apps/:id/releases.
@@ -114,13 +150,22 @@ func (h *ReleasesHandler) ListAppReleasesHertz(ctx context.Context, c *app.Reque
 		return
 	}
 
+	if store.NormalizeProvider(appRecord.Provider) == store.ProviderGitLab {
+		h.listGitLabReleases(ctx, c, appRecord)
+		return
+	}
+
 	owner, repo, ok := strings.Cut(appRecord.GithubRepo, "/")
 	if !ok {
 		writeAdminAPIErrorHertz(c, consts.StatusInternalServerError, "App has an invalid GitHub repo configuration")
 		return
 	}
 
-	h.expireIfNewJob(appRecord.ID, owner, repo)
+	var expire func()
+	if exp, ok := h.lister.(releaseExpirer); ok {
+		expire = func() { exp.ExpireReleases(owner, repo) }
+	}
+	h.expireIfNewJob(appRecord.ID, expire)
 	releases, err := h.lister.ListReleases(ctx, owner, repo)
 	if err != nil {
 		// Deliberately do not include err.Error() in the response: it may
@@ -138,6 +183,33 @@ func (h *ReleasesHandler) ListAppReleasesHertz(ctx context.Context, c *app.Reque
 		tags = append(tags, r.TagName)
 	}
 
+	c.JSON(consts.StatusOK, map[string]any{"releases": tags})
+}
+
+// listGitLabReleases answers the releases request of a GitLab app.
+func (h *ReleasesHandler) listGitLabReleases(ctx context.Context, c *app.RequestContext, appRecord *store.App) {
+	if h.gitlab == nil {
+		writeAdminAPIErrorHertz(c, consts.StatusBadGateway, "GitLab is not configured on this server")
+		return
+	}
+	repo := appRecord.GithubRepo
+	var expire func()
+	if exp, ok := h.gitlab.(gitlabReleaseExpirer); ok {
+		expire = func() { exp.ExpireReleases(repo) }
+	}
+	h.expireIfNewJob(appRecord.ID, expire)
+	releases, err := h.gitlab.ListReleases(ctx, repo)
+	if err != nil {
+		// Never err.Error(): only the status code and a GitLab-specific hint.
+		writeAdminAPIErrorHertz(c, consts.StatusBadGateway, gitlabReleasesErrorMessage(err))
+		return
+	}
+	tags := make([]string, 0, len(releases))
+	for _, r := range releases {
+		if slices.Contains(r.Assets, appRecord.ArtifactName) {
+			tags = append(tags, r.TagName)
+		}
+	}
 	c.JSON(consts.StatusOK, map[string]any{"releases": tags})
 }
 

@@ -311,3 +311,30 @@ func TestPublishedContentCarriesNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+// specs/003: an agent writing a GitLab pipeline must learn the provider switch, that
+// the URL comes from the GitLab Releases API, that the link name must equal the
+// artifact name byte for byte, and the three calls in order.
+func TestFullDocumentDescribesTheGitLabProvider(t *testing.T) {
+	full := string(Full())
+	for _, want := range []string{
+		"GitLab releases (provider = gitlab)",
+		"resolved through the GitLab Releases API",
+		"byte for byte",
+		"/api/v4/projects/{url-encoded project path}/releases/{url-encoded tag}",
+		"/packages/generic/",
+		"/projects/:id/releases",
+		`"link_type": "package"`,
+		"assets.links",
+		"GITLAB_TOKEN",
+		"GITLAB_BASE_URL",
+		"GOARCH=arm64",
+	} {
+		if !strings.Contains(full, want) {
+			t.Errorf("llms-full.txt does not describe the GitLab provider: missing %q", want)
+		}
+	}
+	if !strings.Contains(string(Index()), "GitLab releases (provider = gitlab)") {
+		t.Error("llms.txt does not list the GitLab section")
+	}
+}

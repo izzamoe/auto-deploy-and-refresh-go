@@ -230,3 +230,24 @@ func TestLoadServiceConfig_ServiceWatchInterval(t *testing.T) {
 		t.Fatal("SERVICE_WATCH_INTERVAL=soon was accepted")
 	}
 }
+
+func TestLoadServiceConfig_GitLab(t *testing.T) {
+	t.Setenv("GITLAB_TOKEN", "")
+	t.Setenv("GITLAB_BASE_URL", "")
+	cfg, err := LoadServiceConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitLabToken != "" || cfg.GitLabBaseURL != "https://gitlab.com" {
+		t.Errorf("defaults: token %q base %q", cfg.GitLabToken, cfg.GitLabBaseURL)
+	}
+	t.Setenv("GITLAB_TOKEN", "glpat-x")
+	t.Setenv("GITLAB_BASE_URL", "https://gitlab.example.com")
+	cfg, err = LoadServiceConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.GitLabToken != "glpat-x" || cfg.GitLabBaseURL != "https://gitlab.example.com" {
+		t.Errorf("env: token %q base %q", cfg.GitLabToken, cfg.GitLabBaseURL)
+	}
+}

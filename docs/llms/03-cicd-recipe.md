@@ -10,6 +10,9 @@ before the asset finishes uploading races the release and fails with a 404.
 
 ## GitHub Actions — complete template
 
+This template is for an app whose provider is `github` (the default). For a `gitlab` app
+use the GitLab CI pipeline in *GitLab releases* instead — the ordering rule is the same.
+
 The architecture is already filled in for this host. The only value left to substitute is
 `<ARTIFACT_NAME>` — ask the repository owner, or read it off the app's edit page.
 

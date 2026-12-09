@@ -3,7 +3,7 @@
 // so each route only ships the text it uses (bundle budget Q-20).
 export const idCore = {
   "app.name": "auto-deploy",
-  "app.tagline": "Deploy rilis GitHub otomatis",
+  "app.tagline": "Deploy rilis GitHub dan GitLab otomatis",
   "common.save": "Simpan",
   "common.cancel": "Batal",
   "common.delete": "Hapus",
@@ -30,6 +30,7 @@ export const idCore = {
   "nav.apps": "Aplikasi",
   "nav.history": "Riwayat",
   "nav.github": "GitHub",
+  "nav.gitlab": "GitLab",
   "nav.telegram": "Telegram",
   "nav.logs": "Log sistem",
   "nav.account": "Akun",
@@ -109,7 +110,7 @@ export const idCore = {
   "error.not_found": "Data tidak ditemukan.",
   "error.duplicate": "Data dengan nilai yang sama sudah ada.",
   "error.queue_full": "Antrean deploy penuh. Coba lagi nanti.",
-  "error.upstream_error": "GitHub tidak dapat dihubungi atau menolak permintaan.",
+  "error.upstream_error": "Penyedia rilis (GitHub atau GitLab) tidak dapat dihubungi atau menolak permintaan.",
   "error.artifact_digest_mismatch": "Checksum artefak tidak cocok; deploy dihentikan.",
   "error.artifact_arch_mismatch": "Arsitektur artefak tidak cocok dengan server.",
   "error.internal_error": "Terjadi kesalahan di server.",

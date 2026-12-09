@@ -30,6 +30,7 @@ type Deps struct {
 	Account     *admin.AccountHandler
 	Telegram    *admin.TelegramConfigHandler
 	GitHub      *admin.GitHubConfigHandler
+	GitLab      *admin.GitLabConfigHandler // specs/003 PR #4: per-app GitLab release provider
 	AppEnv      *admin.AppEnvHandler
 	AppArgs     *admin.AppArgsHandler
 	AdminAPI    *admin.AdminAPIHandler
@@ -70,6 +71,7 @@ func RegisterAll(h *server.Hertz, d Deps) {
 	admin.RegisterAccountRoutesHertz(h, d.Account, d.AuthMW)
 	admin.RegisterTelegramRoutesHertz(h, d.Telegram, d.AuthMW)
 	admin.RegisterGitHubRoutesHertz(h, d.GitHub, d.AuthMW)
+	admin.RegisterGitLabRoutesHertz(h, d.GitLab, d.AuthMW)
 	admin.RegisterAppEnvRoutesHertz(h, d.AppEnv, d.AuthMW)
 	admin.RegisterAppArgsRoutesHertz(h, d.AppArgs, d.AuthMW)
 	admin.RegisterAdminAPIRoutesHertz(h, d.AdminAPI, d.AuthMW)
